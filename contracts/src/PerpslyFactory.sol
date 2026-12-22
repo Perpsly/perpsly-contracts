@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.24;
 
-import {Config} from "./Types.sol";
+import {Config, Market} from "./Types.sol";
+import {Buyback} from "./Buyback.sol";
+import {PerpslyBurner} from "./PerpslyBurner.sol";
 
 interface IVault {
     function init(Config calldata cfg, address peer) external;
@@ -12,29 +14,46 @@ interface IVault {
 /// and each vault can compute where its other half lives without trusting anyone to say so.
 contract PerpslyFactory {
     uint256 public constant HYPEREVM = 999;
+    uint256 public constant SILENCE = 30 days;
+    uint256 public constant MAX_CREATOR_BPS = 3_000;
+    uint256 public constant MAX_MARKETS = 10;
+    uint8 public constant MAX_LEVERAGE = 5;
+    uint32 public constant XYZ_DEX = 1; // the one HIP-3 dex we list
 
     address public immutable feeVaultImpl; // Elysium
     address public immutable tradeVaultImpl; // HyperEVM
+    address public immutable burner; // Elysium: buys back PERPSLY
 
     address public owner;
     address public pendingOwner;
     address public operator; // the bot: may only call the bounded functions of the vaults
     bool public paused; // stops new positions and buybacks, never closing or going home
+    uint256 public lastBeat; // the bot's last sign of life
 
     event VaultDeployed(address indexed vault, address indexed peer, address indexed token, address creator);
     event OperatorSet(address operator);
     event PausedSet(bool paused);
     event OwnerSet(address owner);
+    event Beat();
 
     error NotOwner();
     error AlreadyDeployed();
     error BadConfig();
+    error NotOperator();
 
-    constructor(address feeImpl, address tradeImpl, address owner_, address operator_) {
+    /// @param perpsly address PERPSLY has or will launch at; zero leaves the burner out, and FeeVault
+    /// refuses to work without one
+    constructor(address feeImpl, address tradeImpl, address owner_, address operator_, address perpsly) {
         feeVaultImpl = feeImpl;
         tradeVaultImpl = tradeImpl;
         owner = owner_;
         operator = operator_;
+        lastBeat = block.timestamp;
+        // skipped on HyperEVM at run time, so the init code and this address stay the same on both chains
+        if (block.chainid != HYPEREVM && perpsly != address(0)) {
+            Buyback fee = Buyback(payable(feeImpl));
+            burner = address(new PerpslyBurner(address(fee.router()), fee.lens(), perpsly));
+        }
     }
 
     modifier onlyOwner() {
@@ -54,6 +73,19 @@ contract PerpslyFactory {
         emit PausedSet(p);
     }
 
+    /// @notice The bot's sign of life, expected at least daily.
+    function beat() external {
+        if (msg.sender != operator) revert NotOperator();
+        lastBeat = block.timestamp;
+        emit Beat();
+    }
+
+    /// @notice True once the bot has given no sign of life for SILENCE. Creators may then take their
+    /// fee streams back and anyone may run buybacks. The next beat ends it.
+    function silent() external view returns (bool) {
+        return block.timestamp >= lastBeat + SILENCE;
+    }
+
     /// @notice First half of a two step handover: the new owner has to accept.
     function transferOwnership(address o) external onlyOwner {
         pendingOwner = o;
@@ -67,7 +99,9 @@ contract PerpslyFactory {
     }
 
     /// @notice Where the two vaults of a config live, whether or not they are deployed yet.
+    /// Reverts for a config that could not be deployed, so fees never point at such an address.
     function addressesOf(Config calldata cfg) public view returns (address feeVault, address tradeVault) {
+        _check(cfg);
         bytes32 id = keccak256(abi.encode(cfg));
         feeVault = _predict(feeVaultImpl, id);
         tradeVault = _predict(tradeVaultImpl, id);
@@ -75,7 +109,6 @@ contract PerpslyFactory {
 
     /// @notice Deploy this chain's half of a config. Anyone may: the address already fixes every term.
     function deploy(Config calldata cfg) external returns (address vault) {
-        if (cfg.buybackBps > 10_000 || cfg.markets.length == 0 || cfg.markets.length > 10) revert BadConfig();
         (address feeVault, address tradeVault) = addressesOf(cfg);
         bool hyper = block.chainid == HYPEREVM;
         address peer;
@@ -90,6 +123,22 @@ contract PerpslyFactory {
         require(made == vault, "create2");
         IVault(vault).init(cfg, peer);
         emit VaultDeployed(vault, peer, cfg.token, cfg.creator);
+    }
+
+    /// @dev The same answer on both chains, so one half can never be deployed without the other.
+    function _check(Config calldata cfg) private pure {
+        uint256 n = cfg.markets.length;
+        if (cfg.creator == address(0) || cfg.token == address(0)) revert BadConfig();
+        if (cfg.creatorBps > MAX_CREATOR_BPS || cfg.buybackBps > 10_000) revert BadConfig();
+        if (n == 0 || n > MAX_MARKETS) revert BadConfig();
+        for (uint256 i; i < n; i++) {
+            Market calldata m = cfg.markets[i];
+            if (m.perp >= 10_000 && m.perp / 10_000 != XYZ_DEX) revert BadConfig();
+            if (m.leverage == 0 || m.leverage > MAX_LEVERAGE) revert BadConfig();
+            for (uint256 j; j < i; j++) {
+                if (cfg.markets[j].perp == m.perp) revert BadConfig();
+            }
+        }
     }
 
     /// @dev EIP-1167 minimal proxy init code.

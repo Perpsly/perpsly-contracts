@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.24;
 
-import {PoolKey, ExactIn, ILaunchRouter, ILaunchHook} from "../src/FeeVault.sol";
+import {PoolKey, ExactIn, ILaunchRouter, ILaunchHook} from "../src/Buyback.sol";
 
 struct Socials {
     string telegram;

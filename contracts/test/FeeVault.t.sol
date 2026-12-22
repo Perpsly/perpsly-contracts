@@ -5,7 +5,9 @@ import {T} from "./Vm.sol";
 import {Montra, IToken} from "../dryrun/Montra.sol";
 import {Config, Market} from "../src/Types.sol";
 import {PerpslyFactory} from "../src/PerpslyFactory.sol";
-import {FeeVault, ILaunchHook} from "../src/FeeVault.sol";
+import {Buyback, ILaunchHook} from "../src/Buyback.sol";
+import {FeeVault} from "../src/FeeVault.sol";
+import {PerpslyBurner} from "../src/PerpslyBurner.sol";
 
 contract MockArbSys {
     event Withdrawn(address to, uint256 amount);
@@ -16,6 +18,8 @@ contract MockArbSys {
     }
 }
 
+contract Refuser {}
+
 /// Runs against a fork of live Elysium: Montra's own contracts, untouched.
 contract FeeVaultTest is T {
     PerpslyFactory f;
@@ -23,29 +27,34 @@ contract FeeVaultTest is T {
     address creator = address(0xC4EA);
     address trader = address(0x74ADE);
     address stranger = address(0x5745);
+    address team = address(0x7EA);
+    address perpsly; // where PERPSLY will launch
+    PerpslyBurner burner;
 
     function setUp() public {
         vm.createSelectFork("https://rpc.montramarkets.xyz");
+        perpsly = Montra.TERMS.predictToken(team, keccak256("perpsly"), 0);
         f = new PerpslyFactory(
-            address(new FeeVault(address(Montra.ROUTER), Montra.LENS)), address(0xDEAD1), address(this), bot
+            address(new FeeVault(address(Montra.ROUTER), Montra.LENS)), address(0xDEAD1), address(this), bot, perpsly
         );
+        burner = PerpslyBurner(payable(f.burner()));
         vm.etch(address(100), address(new MockArbSys()).code);
         vm.deal(trader, 1_000 ether);
     }
 
-    function _cfg(address token, bool canLeave) internal view returns (Config memory c) {
+    function _cfg(address token, uint16 creatorBps) internal view returns (Config memory c) {
         c.creator = creator;
         c.token = token;
         c.buybackBps = 500;
-        c.creatorCanLeave = canLeave;
+        c.creatorBps = creatorBps;
         c.markets = new Market[](1);
         c.markets[0] = Market(159, true, 5);
     }
 
-    function _launch(bool canLeave) internal returns (FeeVault v, address token) {
+    function _launch(uint16 creatorBps) internal returns (FeeVault v, address token) {
         bytes32 salt = keccak256("t");
         token = Montra.TERMS.predictToken(creator, salt, 0);
-        Config memory c = _cfg(token, canLeave);
+        Config memory c = _cfg(token, creatorBps);
         (address feeVault,) = f.addressesOf(c);
         vm.startPrank(creator);
         require(Montra.launch(salt, feeVault) == token, "predicted token");
@@ -64,18 +73,19 @@ contract FeeVaultTest is T {
     }
 
     function test_new_token_fees_reach_the_contract() public {
-        (FeeVault v, address token) = _launch(false);
+        (FeeVault v, address token) = _launch(0);
         require(IToken(token).creator() == creator, "the creator stays the creator");
         vm.prank(stranger);
         uint256 got = v.collect();
         near(got, 0.3 ether, 1, "0.6% of 50 HYPE");
-        near(v.tradePot(), got * 95 / 100, 1, "trade share");
-        near(v.buybackPot(), got * 5 / 100, 1, "buyback share");
+        near(address(burner).balance, got / 10, 1, "PERPSLY share");
+        near(v.tradePot(), got * 90 / 100 * 95 / 100, 1, "trade share");
+        near(v.buybackPot(), got * 90 / 100 * 5 / 100, 1, "buyback share");
         eq(v.collect(), 0, "nothing twice");
     }
 
     function test_bridge_only_goes_to_own_trade_vault() public {
-        (FeeVault v,) = _launch(false);
+        (FeeVault v,) = _launch(0);
         v.collect();
         uint256 pot = v.tradePot();
         vm.recordLogs();
@@ -86,7 +96,7 @@ contract FeeVaultTest is T {
         bytes memory d = vm.getRecordedLogs()[0].data;
         (address to,) = abi.decode(d, (address, uint256));
         require(to == v.peer(), "destination");
-        vm.expectRevert(FeeVault.TooSmall.selector);
+        vm.expectRevert(Buyback.TooSmall.selector);
         v.bridge();
     }
 
@@ -96,7 +106,7 @@ contract FeeVaultTest is T {
         address token = Montra.launch(keccak256("old"), creator);
         vm.stopPrank();
         _buy(token, 20 ether);
-        Config memory c = _cfg(token, false);
+        Config memory c = _cfg(token, 0);
         FeeVault v = FeeVault(payable(f.deploy(c)));
         ILaunchHook hook = ILaunchHook(IToken(token).hook());
         bytes32 id = IToken(token).poolId();
@@ -110,7 +120,7 @@ contract FeeVaultTest is T {
     }
 
     function test_buyback_burns() public {
-        (FeeVault v, address token) = _launch(false);
+        (FeeVault v, address token) = _launch(0);
         v.collect();
         vm.deal(address(this), 10 ether);
         (bool ok,) = address(v).call{value: 1 ether}(""); // profit coming home
@@ -128,46 +138,46 @@ contract FeeVaultTest is T {
     }
 
     function test_buyback_refuses() public {
-        (FeeVault v, address token) = _launch(false);
+        (FeeVault v, address token) = _launch(0);
         v.collect();
         vm.deal(address(this), 10 ether);
         (bool ok,) = address(v).call{value: 2 ether}("");
         require(ok);
         vm.prank(stranger, stranger);
-        vm.expectRevert(FeeVault.NotAllowed.selector);
+        vm.expectRevert(Buyback.NotAllowed.selector);
         v.buyback(1 ether);
         // bot through a contract, where the price could be moved in the same transaction
         vm.prank(bot, stranger);
-        vm.expectRevert(FeeVault.NotAllowed.selector);
+        vm.expectRevert(Buyback.NotAllowed.selector);
         v.buyback(1 ether);
         // no reading, or one too fresh
         vm.prank(bot, bot);
-        vm.expectRevert(FeeVault.TooEarly.selector);
+        vm.expectRevert(Buyback.TooEarly.selector);
         v.buyback(1 ether);
         v.mark();
         vm.prank(bot, bot);
-        vm.expectRevert(FeeVault.TooEarly.selector);
+        vm.expectRevert(Buyback.TooEarly.selector);
         v.buyback(1 ether);
         // more than the buyback money
         vm.warp(block.timestamp + 6 minutes);
         uint256 tooMuch = v.buybackPot() + 1;
         vm.prank(bot, bot);
-        vm.expectRevert(FeeVault.TooSmall.selector);
+        vm.expectRevert(Buyback.TooSmall.selector);
         v.buyback(uint128(tooMuch));
         // pumped since the reading
         _buy(token, 100 ether);
         vm.prank(bot, bot);
-        vm.expectRevert(FeeVault.PriceMoved.selector);
+        vm.expectRevert(Buyback.PriceMoved.selector);
         v.buyback(1 ether);
         // paused
         f.setPaused(true);
         vm.prank(bot, bot);
-        vm.expectRevert(FeeVault.NotAllowed.selector);
+        vm.expectRevert(Buyback.NotAllowed.selector);
         v.buyback(1 ether);
     }
 
     function test_refreshing_the_price_cannot_block_buybacks() public {
-        (FeeVault v,) = _launch(false);
+        (FeeVault v,) = _launch(0);
         vm.deal(address(this), 10 ether);
         (bool ok,) = address(v).call{value: 2 ether}("");
         require(ok);
@@ -178,45 +188,285 @@ contract FeeVaultTest is T {
         vm.prank(bot, bot);
         v.buyback(1 ether);
         vm.prank(bot, bot);
-        vm.expectRevert(FeeVault.TooEarly.selector);
+        vm.expectRevert(Buyback.TooEarly.selector);
         v.buyback(0.1 ether); // one buyback per five minutes
         vm.warp(block.timestamp + 2 hours);
         vm.prank(bot, bot);
-        vm.expectRevert(FeeVault.TooEarly.selector);
+        vm.expectRevert(Buyback.TooEarly.selector);
         v.buyback(0.1 ether); // readings expire
     }
 
-    function test_leave() public {
-        (FeeVault v, address token) = _launch(true);
-        vm.expectRevert(FeeVault.NotAllowed.selector);
-        v.requestLeave();
-        vm.startPrank(creator);
-        v.requestLeave();
-        vm.expectRevert(FeeVault.TooEarly.selector);
-        v.leave();
-        vm.warp(block.timestamp + 7 days);
-        v.leave();
-        vm.stopPrank();
-        require(ILaunchHook(IToken(token).hook()).recipientOf(IToken(token).poolId()) == creator, "recipient");
-        require(v.tradePot() > 0, "earned fees stayed");
+    function _fund(address to, uint256 a) internal {
+        vm.deal(address(this), a);
+        (bool ok,) = to.call{value: a}("");
+        require(ok, "fund");
     }
 
-    function test_no_leave_without_the_right() public {
-        (FeeVault v,) = _launch(false);
+    function _silence() internal {
+        vm.warp(f.lastBeat() + f.SILENCE());
+        require(f.silent(), "silent");
+    }
+
+    function test_creator_share() public {
+        (FeeVault v,) = _launch(1_500);
+        uint256 got = v.collect();
+        near(address(burner).balance, got * 10 / 100, 1, "PERPSLY 10%");
+        near(v.creatorPot(), got * 15 / 100, 1, "creator 15%");
+        near(v.tradePot(), got * 75 / 100 * 95 / 100, 1, "95% of the rest trades");
+        near(v.buybackPot(), got * 75 / 100 * 5 / 100, 1, "5% of the rest buys back");
+        eq(
+            address(burner).balance + v.creatorPot() + v.tradePot() + v.buybackPot(),
+            got,
+            "every wei has exactly one owner"
+        );
+        // profit coming home is not charged by anybody
+        uint256 pot = v.buybackPot();
+        uint256 owed = v.creatorPot();
+        _fund(address(v), 1 ether);
+        eq(v.buybackPot(), pot + 1 ether, "all profit buys back");
+        eq(v.creatorPot(), owed, "creator takes none of it");
+
+        vm.prank(stranger);
+        vm.expectRevert(Buyback.NotAllowed.selector);
+        v.claimCreator(stranger);
+        address refuser = address(new Refuser());
         vm.prank(creator);
-        vm.expectRevert(FeeVault.NotAllowed.selector);
-        v.requestLeave();
+        vm.expectRevert();
+        v.claimCreator(refuser);
+        eq(v.creatorPot(), owed, "a failed payout loses nothing");
+        v.collect(); // and does not hold up fees
+        address wallet = address(0xCA54);
+        vm.prank(creator);
+        eq(v.claimCreator(wallet), owed, "paid");
+        eq(wallet.balance, owed, "to the address the creator chose");
+        eq(v.buybackPot(), pot + 1 ether, "nothing else moved");
+        vm.prank(creator);
+        vm.expectRevert(Buyback.TooSmall.selector);
+        v.claimCreator(wallet);
+    }
+
+    function test_buyback_cannot_spend_the_creators_or_trading_money() public {
+        (FeeVault v,) = _launch(3_000);
+        v.collect();
+        uint256 pot = v.buybackPot();
+        v.mark();
+        vm.warp(block.timestamp + 6 minutes);
+        vm.prank(bot, bot);
+        vm.expectRevert(Buyback.TooSmall.selector);
+        v.buyback(uint128(pot + 1));
+        vm.prank(bot, bot);
+        v.buyback(uint128(pot));
+        eq(address(v).balance, v.tradePot() + v.creatorPot(), "only the buyback money went");
+    }
+
+    function test_perpsly_buys_itself_back() public {
+        // money arrives before PERPSLY even exists, and waits
+        (FeeVault other,) = _launch(1_500);
+        other.collect();
+        uint256 waiting = address(burner).balance;
+        require(waiting > 0, "waiting");
+        vm.expectRevert();
+        burner.mark();
+
+        // PERPSLY launches as a token with a vault, the team being its creator
+        Config memory c = _cfg(perpsly, 3_000);
+        c.creator = team;
+        (address feeVault,) = f.addressesOf(c);
+        vm.startPrank(team);
+        require(Montra.launch(keccak256("perpsly"), feeVault) == perpsly, "address known in advance");
+        vm.stopPrank();
+        require(address(burner.token()) == perpsly, "burner token");
+        _buy(perpsly, 50 ether);
+        uint256 got = FeeVault(payable(f.deploy(c))).collect();
+        near(address(burner).balance - waiting, got / 10, 1, "PERPSLY pays its own tenth");
+
+        burner.mark();
+        vm.warp(block.timestamp + 6 minutes);
+        uint256 supply = IToken(perpsly).totalSupply();
+        uint256 pot = burner.buybackPot();
+        vm.prank(stranger, stranger);
+        vm.expectRevert(Buyback.NotAllowed.selector);
+        burner.buyback(uint128(pot));
+        vm.prank(bot, bot);
+        uint256 out = burner.buyback(uint128(pot));
+        eq(IToken(perpsly).totalSupply(), supply - out, "burned");
+        eq(burner.burned(), out, "counted");
+        eq(address(burner).balance, 0, "all spent");
+        eq(IToken(perpsly).balanceOf(address(burner)), 0, "keeps none");
+    }
+
+    function test_heartbeat() public {
+        vm.prank(stranger);
+        vm.expectRevert(PerpslyFactory.NotOperator.selector);
+        f.beat();
+        vm.warp(f.lastBeat() + 30 days - 1);
+        require(!f.silent(), "not yet");
+        vm.prank(bot);
+        f.beat();
+        vm.warp(block.timestamp + 30 days - 1);
+        require(!f.silent(), "the beat restarted the clock");
+        vm.warp(block.timestamp + 1);
+        require(f.silent(), "silent");
+        vm.prank(bot);
+        f.beat();
+        require(!f.silent(), "back");
+    }
+
+    function test_creator_takes_the_stream_back_only_when_silent() public {
+        (FeeVault v, address token) = _launch(1_500);
+        vm.prank(creator);
+        vm.expectRevert(Buyback.NotAllowed.selector);
+        v.reclaimStream();
+        _silence();
+        vm.prank(stranger);
+        vm.expectRevert(Buyback.NotAllowed.selector);
+        v.reclaimStream();
+        vm.prank(creator);
+        v.reclaimStream();
+        require(ILaunchHook(IToken(token).hook()).recipientOf(IToken(token).poolId()) == creator, "recipient");
+        require(v.tradePot() > 0 && v.creatorPot() > 0, "earlier fees were split as always");
+        uint256 held = address(v).balance;
+        _buy(token, 10 ether);
+        (bool ok,) = address(v).call(abi.encodeCall(v.collect, ()));
+        ok; // whether Montra reverts or pays nothing, no new fee may arrive here
+        eq(address(v).balance, held, "new fees are the creator's");
+    }
+
+    function test_anyone_buys_back_once_silent() public {
+        (FeeVault v, address token) = _launch(1_500);
+        v.collect();
+        _fund(address(v), 1 ether);
+        f.setPaused(true); // a pause nobody is left to lift
+        _silence();
+        vm.expectRevert(Buyback.NotAllowed.selector);
+        v.bridge(); // nobody would trade it on the other side
+        v.mark();
+        vm.warp(block.timestamp + 6 minutes);
+
+        vm.prank(stranger, stranger);
+        vm.expectRevert(Buyback.TooMuch.selector);
+        v.buyback(0.25 ether + 1);
+        uint256 owed = v.creatorPot();
+        uint256 supply = IToken(token).totalSupply();
+        vm.prank(stranger, stranger);
+        uint256 out = v.buyback(0.25 ether);
+        eq(IToken(token).totalSupply(), supply - out, "burned");
+        eq(v.tradePot(), 0, "trading money joined the buybacks");
+        eq(v.creatorPot(), owed, "the creator's share did not");
+        eq(v.buybackPot(), address(v).balance - owed, "pot");
+
+        vm.warp(block.timestamp + 30 minutes);
+        v.mark();
+        vm.prank(stranger, stranger);
+        vm.expectRevert(Buyback.TooEarly.selector);
+        v.buyback(0.1 ether);
+        vm.warp(block.timestamp + 31 minutes);
+        vm.prank(stranger, stranger);
+        v.buyback(0.1 ether);
+
+        // the bot returns: strangers lose the right again
+        vm.prank(bot);
+        f.beat();
+        vm.warp(block.timestamp + 20 minutes);
+        vm.prank(stranger, stranger);
+        vm.expectRevert(Buyback.NotAllowed.selector);
+        v.buyback(0.1 ether);
+    }
+
+    function test_wallet_with_code_cannot_buy_back() public {
+        (FeeVault v,) = _launch(0);
+        _fund(address(v), 1 ether);
+        _silence();
+        v.mark();
+        vm.warp(block.timestamp + 6 minutes);
+        // an EIP-7702 wallet: its own tx.origin, and able to pump, buy back and sell in one transaction
+        vm.etch(stranger, abi.encodePacked(hex"ef0100", address(burner)));
+        vm.prank(stranger, stranger);
+        vm.expectRevert(Buyback.NotAllowed.selector);
+        v.buyback(0.1 ether);
+    }
+
+    /// A small wallet holds the price up from before the reading until after the public buyback, then sells.
+    function test_pumping_a_public_buyback_does_not_pay() public {
+        uint256[4] memory pump = [uint256(1 ether), 5 ether, 25 ether, 100 ether];
+        for (uint256 i; i < pump.length; i++) {
+            bytes32 salt = bytes32(i + 1);
+            address token = Montra.TERMS.predictToken(creator, salt, 0);
+            Config memory c = _cfg(token, 0);
+            (address feeVault,) = f.addressesOf(c);
+            vm.startPrank(creator);
+            Montra.launch(salt, feeVault);
+            vm.stopPrank();
+            FeeVault v = FeeVault(payable(f.deploy(c)));
+            _fund(address(v), 1 ether);
+            _silence();
+            vm.deal(stranger, 1_000 ether);
+            vm.startPrank(stranger);
+            uint256 bag = Montra.trade(token, true, pump[i], stranger);
+            vm.stopPrank();
+            v.mark();
+            vm.warp(v.markAt() + 6 minutes); // not block.timestamp, which the optimizer reads once
+            vm.prank(stranger, stranger);
+            v.buyback(0.25 ether);
+            vm.startPrank(stranger);
+            Montra.trade(token, false, bag, stranger);
+            vm.stopPrank();
+            emit log_named_uint("lost by the attacker (wei)", 1_000 ether - stranger.balance);
+            require(stranger.balance < 1_000 ether, "pumping paid");
+            vm.prank(bot);
+            f.beat();
+        }
+    }
+
+    function test_config_limits() public {
+        address token = address(0x7);
+        Config memory c = _cfg(token, 3_000);
+        f.addressesOf(c);
+        c.creatorBps = 3_001;
+        _bad(c);
+        c = _cfg(token, 0);
+        c.buybackBps = 10_001;
+        _bad(c);
+        c = _cfg(token, 0);
+        c.creator = address(0);
+        _bad(c);
+        _bad(_cfg(address(0), 0));
+        c = _cfg(token, 0);
+        c.markets[0].leverage = 6;
+        _bad(c);
+        c.markets[0].leverage = 0;
+        _bad(c);
+        c.markets[0] = Market(20_000, true, 1); // a dex we do not list
+        _bad(c);
+        c.markets = new Market[](2);
+        c.markets[0] = Market(159, true, 1);
+        c.markets[1] = Market(159, false, 1); // both sides of one market
+        _bad(c);
+        c.markets = new Market[](0);
+        _bad(c);
+        c.markets = new Market[](11);
+        for (uint32 i; i < 11; i++) {
+            c.markets[i] = Market(i, true, 1);
+        }
+        _bad(c);
+    }
+
+    function _bad(Config memory c) internal {
+        vm.expectRevert(PerpslyFactory.BadConfig.selector);
+        f.addressesOf(c);
+        vm.expectRevert(PerpslyFactory.BadConfig.selector);
+        f.deploy(c);
     }
 
     function test_no_second_init() public {
-        (FeeVault v, address token) = _launch(false);
-        Config memory c = _cfg(token, true);
-        vm.expectRevert(FeeVault.NotAllowed.selector);
+        (FeeVault v, address token) = _launch(0);
+        Config memory c = _cfg(token, 1_500);
+        vm.expectRevert(Buyback.NotAllowed.selector);
         v.init(c, stranger);
         FeeVault impl = FeeVault(payable(f.feeVaultImpl()));
-        vm.expectRevert(FeeVault.NotAllowed.selector);
+        vm.expectRevert(Buyback.NotAllowed.selector);
         impl.init(c, stranger);
         vm.expectRevert(PerpslyFactory.AlreadyDeployed.selector);
-        f.deploy(_cfg(token, false));
+        f.deploy(_cfg(token, 0));
     }
 }

@@ -23,7 +23,7 @@ contract TradeVaultTest is T {
 
     function setUp() public {
         vm.createSelectFork("https://rpc.hyperliquid.xyz/evm");
-        f = new PerpslyFactory(address(0xDEAD1), address(new TradeVault(INBOX)), address(this), bot);
+        f = new PerpslyFactory(address(0xDEAD1), address(new TradeVault(INBOX)), address(this), bot, address(0x9E));
         _market(159, "HYPE", 2, 10, 660_000);
         _market(10_002, "xyz:NVDA", 3, 10, 134_000);
         Config memory c;
@@ -212,19 +212,28 @@ contract TradeVaultTest is T {
         require(found, "inbox message");
     }
 
-    function test_bad_markets() public {
+    function test_no_burner_here() public view {
+        require(f.burner() == address(0), "the burner lives on Elysium only");
+    }
+
+    /// Hyperliquid may lower a market's limit, or drop the market, after a creator chose it. The vault
+    /// must still deploy, or HYPE already bridged to its address could never leave.
+    function test_market_below_our_leverage_blocks_setup_not_the_money() public {
         Config memory c;
+        c.creator = address(0xC4EA);
+        c.token = address(0x8);
         c.markets = new Market[](1);
-        c.markets[0] = Market(159, true, 11);
+        c.markets[0] = Market(159, true, 5);
+        (, address at) = f.addressesOf(c);
+        vm.deal(at, 3 ether); // arrived before the vault was deployed
+        _market(159, "HYPE", 2, 3, 660_000);
+        v = TradeVault(payable(f.deploy(c)));
+        _exists(true);
+        vm.prank(bot);
         vm.expectRevert(TradeVault.BadMarket.selector);
-        f.deploy(c);
-        c.markets[0] = Market(20_000, true, 1); // a dex we do not list
-        vm.expectRevert(TradeVault.BadMarket.selector);
-        f.deploy(c);
-        c.markets = new Market[](2);
-        c.markets[0] = Market(159, true, 1);
-        c.markets[1] = Market(159, false, 1);
-        vm.expectRevert(TradeVault.BadMarket.selector);
-        f.deploy(c);
+        v.startSetup(agent);
+        vm.prank(bot);
+        v.homeToElysium(3 ether, 2 gwei);
+        eq(address(v).balance, 0, "all of it went home");
     }
 }

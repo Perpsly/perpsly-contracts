@@ -14,8 +14,8 @@ struct Market {
 struct Config {
     address creator;
     address token;
-    uint16 buybackBps; // share of fees that stays on Elysium for buybacks
-    bool creatorCanLeave; // may the creator take the fee stream back (after a delay)
+    uint16 creatorBps; // the creator's own share of fees, at most 30%
+    uint16 buybackBps; // of what is left after the creator and PERPSLY, the part kept for buybacks
     Market[] markets;
     bytes32 salt;
 }
@@ -23,4 +23,6 @@ struct Config {
 interface IFactory {
     function operator() external view returns (address);
     function paused() external view returns (bool);
+    function silent() external view returns (bool);
+    function burner() external view returns (address);
 }

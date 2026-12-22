@@ -209,10 +209,10 @@ const artifact = (file, name) =>
 const SALT = '0x' + '0'.repeat(63) + '1';
 const create2 = init =>
   '0x' + keccak('0xff' + ADDR.create2.slice(2) + SALT.slice(2) + keccak(init).slice(2)).slice(26);
-const CONFIG = '((address,address,uint16,bool,(uint32,bool,uint8)[],bytes32))';
+const CONFIG = '((address,address,uint16,uint16,(uint32,bool,uint8)[],bytes32))';
 const configArg = () => {
   const markets = M.map(m => `(${m.perp},${m.long},${m.lev})`).join(',');
-  return `(${S.owner},0x0000000000000000000000000000000000000001,0,false,[${markets}],0x${'0'.repeat(64)})`;
+  return `(${S.owner},0x0000000000000000000000000000000000000001,0,0,[${markets}],0x${'0'.repeat(64)})`;
 };
 async function put(net, init, what) {
   const a = create2(init);
@@ -285,7 +285,7 @@ Then run the script again. Use this address for this test only.`);
     async run() {
       const ret = artifact('ReturnVault.sol', 'ReturnVault');
       const trading = artifact('TradeVault.sol', 'TradeVault') + encode('f(address)', ADDR.inbox).slice(2);
-      const args = encode('f(address,address,address,address)', create2(ret), create2(trading), S.owner, S.bot);
+      const args = encode('f(address,address,address,address,address)', create2(ret), create2(trading), S.owner, S.bot, '0x' + '0'.repeat(40));
       const factory = artifact('PerpslyFactory.sol', 'PerpslyFactory') + args.slice(2);
       await put('ely', ret, 'Elysium: return vault');
       await put('hyper', trading, 'HyperEVM: trade vault');

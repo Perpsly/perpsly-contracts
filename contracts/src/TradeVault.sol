@@ -27,7 +27,6 @@ contract TradeVault {
     uint256 public constant TURNOVER_X = 3; // a day's volume, as a multiple of full exposure
     uint256 public constant REVOKE_DELAY = 10 minutes;
     uint256 public constant STALE_AFTER = 14 days;
-    uint32 public constant XYZ_DEX = 1;
     uint256 constant HOME_GAS = 100_000;
 
     enum Stage {
@@ -72,20 +71,15 @@ contract TradeVault {
 
     receive() external payable {}
 
-    /// @notice Called once, by the factory, in the transaction that deploys the clone.
+    /// @notice Called once, by the factory, in the transaction that deploys the clone. Asks HyperCore
+    /// nothing, so HYPE already bridged here can always be reached and sent home.
     function init(Config calldata cfg, address peer_) external {
         if (peer != address(0)) revert NotAllowed();
         factory = IFactory(msg.sender);
         peer = peer_;
         token = cfg.token;
         for (uint256 i; i < cfg.markets.length; i++) {
-            Market calldata m = cfg.markets[i];
-            if (m.perp >= 10_000 && m.perp / 10_000 != XYZ_DEX) revert BadMarket();
-            if (m.leverage == 0 || m.leverage > Core.info(m.perp).maxLeverage) revert BadMarket();
-            for (uint256 j; j < i; j++) {
-                if (cfg.markets[j].perp == m.perp) revert BadMarket();
-            }
-            markets.push(m);
+            markets.push(cfg.markets[i]);
         }
         lastBotAction = block.timestamp;
     }
@@ -111,6 +105,9 @@ contract TradeVault {
     function startSetup(address agent) external onlyBot {
         if (stage == Stage.Live) revert WrongStage();
         if (!Core.exists(address(this))) revert NotActivated();
+        for (uint256 i; i < markets.length; i++) {
+            if (markets[i].leverage > Core.info(markets[i].perp).maxLeverage) revert BadMarket();
+        }
         stage = Stage.Setup;
         Core.setUnified(address(this));
         Core.setAgent(agent);

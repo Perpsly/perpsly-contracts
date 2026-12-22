@@ -13,12 +13,17 @@ import {TradeVault} from "../src/TradeVault.sol";
 contract DryRunElysium {
     constructor() payable {
         PerpslyFactory f = new PerpslyFactory(
-            address(new FeeVault(address(Montra.ROUTER), Montra.LENS)), address(1), address(this), address(this)
+            address(new FeeVault(address(Montra.ROUTER), Montra.LENS)),
+            address(1),
+            address(this),
+            address(this),
+            address(9)
         );
         bytes32 salt = keccak256("perpsly dry run");
         Config memory c;
         c.creator = address(this);
         c.token = Montra.TERMS.predictToken(address(this), salt, 0);
+        c.creatorBps = 1_500;
         c.buybackBps = 500;
         c.markets = new Market[](1);
         c.markets[0] = Market(159, true, 5);
@@ -30,7 +35,7 @@ contract DryRunElysium {
         v.mark();
         uint256 price = v.markPrice();
         uint256 bridged = v.bridge(); // the real ArbSys
-        bytes memory r = abi.encode(got, bridged, address(v).balance, bought, price);
+        bytes memory r = abi.encode(got, bridged, v.buybackPot(), bought, price, f.burner().balance, v.creatorPot());
         assembly {
             return(add(r, 32), mload(r))
         }
@@ -43,7 +48,8 @@ contract DryRunHyper {
             address(1),
             address(new TradeVault(0xce59f8B65ad41C9DAE4c07A0571a39824bD92cff)),
             address(this),
-            address(this)
+            address(this),
+            address(9)
         );
         Config memory c;
         c.creator = address(this);
@@ -51,7 +57,7 @@ contract DryRunHyper {
         c.markets = new Market[](3);
         c.markets[0] = Market(159, true, 5);
         c.markets[1] = Market(10_002, true, 3); // xyz:NVDA
-        c.markets[2] = Market(10_052, false, 10); // xyz:SP500
+        c.markets[2] = Market(10_052, false, 5); // xyz:SP500
         TradeVault v = TradeVault(payable(f.deploy(c)));
         Core.Position memory p = Core.position(address(v), 159);
         // the real precompiles refuse to let an unactivated account through
