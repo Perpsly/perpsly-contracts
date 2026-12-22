@@ -5,6 +5,7 @@ export const NET = {
   hyper: process.env.HYPER_RPC || 'https://rpc.hyperliquid.xyz/evm',
   ely: process.env.ELY_RPC || 'https://rpc.montramarkets.xyz',
   api: process.env.HL_API || 'https://api.hyperliquid.xyz',
+  relay: process.env.RELAY_API || 'https://api.relay.link',
 };
 export const ADDR = {
   inbox: '0xce59f8B65ad41C9DAE4c07A0571a39824bD92cff', // Elysium's inbox on HyperEVM
@@ -12,6 +13,12 @@ export const ADDR = {
   create2: '0x4e59b44847b379578588920cA78FbF26c0B4956C',
   arbsys: '0x0000000000000000000000000000000000000064',
   node: '0x00000000000000000000000000000000000000C8',
+  // Elysium: what RelayRoute is built on
+  usdc: '0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65',
+  pool: '0xD329B88Ba62483918C3F6C9421178345cf9EeBC2', // USDC/WHYPE
+  depository: '0x4cD00E387622C35bDDB9b4c962C136462338BC31', // Relay's
+  solver: '0xF70da97812CB96acDF810712Aa562db8dfA3dbEF', // Relay's
+  refunder: '0x0729e2a4716D9f7dD17858d5D504426D228697f7', // Relay's
 };
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -50,6 +57,21 @@ export async function info(body) {
   const r = await fetch(NET.api + '/info', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
   if (!r.ok) throw new Error('Hyperliquid API: ' + r.status + ' ' + (await r.text()).slice(0, 200));
   return r.json();
+}
+
+/// A Relay order for exactly `amount` (1e6) of USDC from Elysium to spot USDC on HyperCore.
+export async function relayQuote(vault, account, amount) {
+  const headers = { 'content-type': 'application/json' };
+  if (process.env.RELAY_API_KEY) headers['x-api-key'] = process.env.RELAY_API_KEY;
+  const r = await fetch(NET.relay + '/quote', { method: 'POST', headers, signal: AbortSignal.timeout(20000),
+    body: JSON.stringify({ user: vault, recipient: account, refundTo: vault, originChainId: 99901, destinationChainId: 1337,
+      originCurrency: ADDR.usdc, destinationCurrency: '0x6d1e7cde53ba9467b783cb7c530ce054', amount: amount.toString(),
+      tradeType: 'EXACT_INPUT' }) });
+  const j = await r.json();
+  if (!j.protocol?.v2?.orderData) throw new Error('Relay gave no quote: ' + r.status + ' ' + JSON.stringify(j).slice(0, 200));
+  const { orderId, orderData: o } = j.protocol.v2;
+  const p = o.output.payments[0];
+  return { id: orderId, order: `(${BigInt(o.salt)},${amount},${p.minimumAmount},${p.expectedAmount},${o.output.deadline})` };
 }
 
 // Hyperliquid L1 action signature (the same scheme as the official Python SDK)

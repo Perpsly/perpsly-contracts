@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import readline from 'node:readline/promises';
 import {
   NET, ADDR, sleep, cast, keccak, calldata, encode, word, addrOf, rpc, balance, hasCode, view, info, exchange, exitOf,
-  confirmedCount, claimData,
+  confirmedCount, claimData, relayQuote,
 } from './lib.mjs';
 
 const REHEARSAL = process.env.REHEARSAL === '1';
@@ -18,8 +18,9 @@ const FILE = new URL('state.json', DIR);
 
 const hype = x => BigInt(Math.round(x * 1e6)) * 10n ** 12n;
 const NEED = hype(0.6);
-const TO_ELYSIUM = hype(0.05);
-const TO_VAULT = hype(0.45);
+const TO_ELYSIUM = hype(0.38); // 0.05 for gas, the rest goes through Relay
+const TO_RELAY = hype(0.33);
+const TO_VAULT = hype(0.1);
 const SLOW = hype(0.1);
 const USDC = 0;
 const HYPE = 150;
@@ -64,7 +65,7 @@ const agree = async q => {
 // Transactions sent by the bot
 const ERRORS = [
   'NotAllowed()', 'WrongStage()', 'NotActivated()', 'NotIsolated(uint32)', 'BadMarket()', 'BadPrice()', 'DayLimit()',
-  'AlreadyDeployed()',
+  'AlreadyDeployed()', 'BadOrder()', 'NotPool()', 'TooEarly()', 'TooSmall()',
 ];
 let selectors;
 const explain = m => {
@@ -118,6 +119,38 @@ function limit(px, buy, maxDec) {
 }
 const lot = (x, d, up) =>
   BigInt(up ? Math.ceil(x * 10 ** d - 1e-9) : Math.floor(x * 10 ** d + 1e-9)) * 10n ** BigInt(8 - d);
+
+// Relay, as the bot will use it
+const ORDER = '(uint256,uint256,uint256,uint256,uint32)';
+const usdcHeld = async () => word(await view(NET.ely, ADDR.usdc, 'balanceOf(address)', S.returnVault), 0);
+async function relay(key, usd) {
+  S.relays ??= {};
+  if (S.relays[key] && await usdcHeld() > 0n) {
+    note(`Relay ${key}: refunded`, { after: Math.round((Date.now() - S.relays[key].at) / 1000) });
+    say('  Relay sent the last transfer back. Trying again.');
+    delete S.relays[key];
+  }
+  if (!S.relays[key]) {
+    const q = await relayQuote(S.returnVault, S.tradeVault, BigInt(Math.round(usd * 1e6)));
+    const ours = await view(NET.ely, S.route, `orderId(address,address,${ORDER})`, S.returnVault, S.tradeVault, q.order);
+    if (ours !== q.id) stop('Relay changed its order format: the contract would build a different order. Nothing was sent. This is an important result.');
+    const before = await active(S.tradeVault) ? await free(USDC) : 0n;
+    const r = await send('ely', S.returnVault, calldata(`relay(${ORDER})`, q.order), 0n, `${usd} USDC to the exchange through Relay`);
+    S.relays[key] = { at: Date.now(), before: before.toString(), tx: r.transactionHash, id: q.id };
+    save();
+  }
+  const x = S.relays[key];
+  if (x.arrived) return;
+  const got = await until(async () => {
+    if (!await active(S.tradeVault)) return null;
+    const now = await free(USDC);
+    return now > BigInt(x.before) ? now - BigInt(x.before) : null;
+  }, REHEARSAL ? 40 : 180, 500);
+  if (!got) stop('Relay has not delivered within 3 minutes. It refunds what it cannot deliver. Run again in a few minutes.');
+  x.arrived = Math.round((Date.now() - x.at) / 1000);
+  note(`Relay ${key}: arrived`, { seconds: x.arrived, usdc: fmt(got, 8, 4) });
+  say(`  ✓ ${fmt(got, 8, 2)} USDC arrived after ${x.arrived} s`);
+}
 
 // Actions shared by the test and by `return`
 async function convert(toUsdc, sz, what) {
@@ -191,7 +224,7 @@ async function evmHome() {
   say(`  ✓ arrived after ${seconds} s`);
 }
 const sweep = async () => {
-  if (await balance(NET.ely, S.returnVault) === 0n) return;
+  if (await balance(NET.ely, S.returnVault) === 0n && await usdcHeld() === 0n) return;
   await send('ely', S.returnVault, calldata('sweep()'), 0n, `Return to your address ${S.owner} (Elysium)`);
 };
 async function botHome(net) {
@@ -263,16 +296,16 @@ Then run the script again. Use this address for this test only.`);
   },
   {
     id: 'elysium',
-    title: 'HYPE for gas on Elysium',
-    text: 'The bot sends 0.05 HYPE to Elysium over the official bridge. This takes about a minute.',
+    title: 'HYPE to Elysium',
+    text: 'The bot sends 0.38 HYPE to Elysium over the official bridge. This takes about a minute.',
     async run() {
-      if (await balance(NET.ely, S.bot) >= hype(0.02)) return;
+      if (await balance(NET.ely, S.bot) >= hype(0.37)) return;
       if (!S.deposited) {
-        await send('hyper', ADDR.inbox, calldata('depositEth()'), TO_ELYSIUM, 'Deposit 0.05 HYPE to Elysium');
+        await send('hyper', ADDR.inbox, calldata('depositEth()'), TO_ELYSIUM, 'Deposit 0.38 HYPE to Elysium');
         S.deposited = Date.now();
         save();
       }
-      if (!await until(async () => (await balance(NET.ely, S.bot)) >= hype(0.02), 600, 5000)) {
+      if (!await until(async () => (await balance(NET.ely, S.bot)) >= hype(0.37), 600, 5000)) {
         stop('The deposit has not arrived yet. Run again in a few minutes.');
       }
       note('Deposit arrived', { seconds: Math.round((Date.now() - S.deposited) / 1000) });
@@ -285,9 +318,13 @@ Then run the script again. Use this address for this test only.`);
     async run() {
       const ret = artifact('ReturnVault.sol', 'ReturnVault');
       const trading = artifact('TradeVault.sol', 'TradeVault') + encode('f(address)', ADDR.inbox).slice(2);
-      const args = encode('f(address,address,address,address,address)', create2(ret), create2(trading), S.owner, S.bot, '0x' + '0'.repeat(40));
+      const route = artifact('RelayRoute.sol', 'RelayRoute')
+        + encode('f(address,address,address,address)', ADDR.depository, ADDR.pool, ADDR.solver, ADDR.refunder).slice(2);
+      const args = encode('f(address,address,address,address,address,address)',
+        create2(ret), create2(trading), S.owner, S.bot, '0x' + '0'.repeat(40), create2(route));
       const factory = artifact('PerpslyFactory.sol', 'PerpslyFactory') + args.slice(2);
       await put('ely', ret, 'Elysium: return vault');
+      S.route = await put('ely', route, 'Elysium: Relay route');
       await put('hyper', trading, 'HyperEVM: trade vault');
       S.factory = await put('hyper', factory, 'HyperEVM: factory');
       if (await put('ely', factory, 'Elysium: factory') !== S.factory) stop('The factory addresses differ');
@@ -316,23 +353,22 @@ Then run the script again. Use this address for this test only.`);
   },
   {
     id: 'activate',
-    title: 'Activate the account on Hyperliquid',
+    title: 'Activate the account through Relay',
+    text: 'The return vault swaps some HYPE for 2.50 USDC and sends it to the exchange account. Hyperliquid keeps 1 USDC to activate it.',
     async run() {
-      if (!await active(S.tradeVault)) {
-        stop(`Send 1 USDC from your account on app.hyperliquid.xyz (the Send button) to the vault:
-
-    ${S.tradeVault}
-
-Hyperliquid charges 1 more USDC to activate a new account. Then run the script again.`);
+      if (!S.funded) {
+        await send('ely', S.returnVault, '0x', TO_RELAY, '0.33 HYPE to the return vault');
+        S.funded = true;
+        save();
       }
-      note('Vault account active');
+      await relay('activation', 2.5);
       say('  ✓ the vault account is active');
     },
   },
   {
     id: 'configure',
     title: 'Isolated margin and leverage',
-    text: 'A throwaway key sets isolated margin and leverage, and the contract checks the result. The account holds no funds yet.',
+    text: 'A throwaway key sets isolated margin and leverage, and the contract checks the result. The account holds about 1.50 USDC.',
     async run() {
       for (const dex of ['', 'xyz']) {
         const { universe } = await info({ type: 'meta', ...(dex && { dex }) });
@@ -348,7 +384,7 @@ Hyperliquid charges 1 more USDC to activate a new account. Then run the script a
       if (!await until(gone, 60)) {
         await send('hyper', S.tradeVault, calldata('revokeAgent()'), 0n, 'Revoke the key again');
         if (!await until(gone, 60)) {
-          stop('The key still works. The test stops here: this is a serious result. The funds are still with the bot, use "return".');
+          stop('The key still works. The test stops here: this is a serious result. Use "return".');
         }
       }
       note('Key revoked');
@@ -358,7 +394,7 @@ Hyperliquid charges 1 more USDC to activate a new account. Then run the script a
   {
     id: 'probe',
     title: 'A small transfer first',
-    text: `Sends 0.45 HYPE to the vault but only 0.05 HYPE to the exchange, and checks that it can come back.
+    text: `Sends 0.1 HYPE to the vault and 0.05 HYPE of it to the exchange, and checks that it can come back.
 Waits 10 minutes after the key was revoked.`,
     async run() {
       const at = Number(word(await view(NET.hyper, S.tradeVault, 'liveAt()'), 0));
@@ -367,9 +403,9 @@ Waits 10 minutes after the key was revoked.`,
         await sleep(REHEARSAL ? 1000 : 10000);
       }
       say('');
-      if (!S.funded) {
-        await send('hyper', S.tradeVault, '0x', TO_VAULT, '0.45 HYPE to the vault');
-        S.funded = true;
+      if (!S.probed) {
+        await send('hyper', S.tradeVault, '0x', TO_VAULT, '0.1 HYPE to the vault');
+        S.probed = true;
         save();
       }
       if (await free(HYPE) < 4000000n) {
@@ -384,19 +420,10 @@ Waits 10 minutes after the key was revoked.`,
   },
   {
     id: 'margin',
-    title: 'Move the funds to the exchange and get USDC',
-    text: 'Sends the remaining HYPE to the exchange and sells 0.30 HYPE for USDC to use as margin.',
+    title: 'Margin through Relay',
+    text: 'The return vault sends 16 USDC to the exchange account, the way trading fees will travel.',
     async run() {
-      const b = await balance(NET.hyper, S.tradeVault);
-      const h = await free(HYPE);
-      if (b > hype(0.01)) {
-        await send('hyper', S.tradeVault, calldata('toCore(uint256)', (b - b % 10n ** 10n).toString()), 0n,
-          `${fmt(b)} HYPE to the exchange`);
-        if (!await until(async () => (await free(HYPE)) > h, 60)) {
-          stop('HYPE did not reach the exchange within 60 s. Run again.');
-        }
-      }
-      if (await free(USDC) < 1200000000n) await convert(true, lot(0.3, 2), 'Sell 0.30 HYPE for USDC');
+      await relay('margin', 16);
       say(`  ✓ the account holds ${fmt(await free(USDC), 8, 2)} USDC`);
     },
   },
@@ -493,7 +520,7 @@ async function status() {
         if (p.szi) say(`  position ${m.name}: ${fmt(p.szi, m.sz, m.sz)}`);
       }
     }
-    say(`Return vault on Elysium ${S.returnVault}: ${await b('ely', S.returnVault)} HYPE`);
+    say(`Return vault on Elysium ${S.returnVault}: ${await b('ely', S.returnVault)} HYPE, ${fmt(await usdcHeld(), 6, 2)} USDC`);
   }
   say(`Steps done: ${STEPS.filter(s => S.done[s.id]).length} of ${STEPS.length}`);
 }
@@ -503,6 +530,7 @@ async function returnAll() {
   await status();
   await agree('\nClose the positions and send everything to your address? This ends the test.');
   if (S.tradeVault && await hasCode(NET.hyper, S.tradeVault)) {
+    if (await balance(NET.ely, S.bot) > 0n) await sweep(); // what never left Elysium
     const live = Number(word(await view(NET.hyper, S.tradeVault, 'liveAt()'), 0));
     if (live && await chainNow() >= live) {
       await closeAll();

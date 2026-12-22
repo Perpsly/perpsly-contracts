@@ -1,5 +1,5 @@
 // Rehearsal of test.mjs on local forks with a stand-in for HyperCore. Nothing touches mainnet.
-//   node mainnet/rehearse.mjs [full | rescue-early | rescue-open | stuck-orders]
+//   node mainnet/rehearse.mjs [full | rescue-early | rescue-open | stuck-orders | relay-refund]
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -12,6 +12,7 @@ const [HYPER, ELYSIUM, API] = [base, base + 1, base + 2].map(p => `http://127.0.
 process.env.HYPER_RPC = HYPER;
 process.env.ELY_RPC = ELYSIUM;
 process.env.HL_API = API;
+process.env.RELAY_API = API;
 const { ADDR, rpc, encode, calldata, word, addrOf, keccak, sleep, balance } = await import('./lib.mjs');
 
 const H = 10n ** 18n;
@@ -51,6 +52,8 @@ const core = {
 };
 let vault = null;
 let returnVault = null;
+const quotes = {}; // Relay order id -> what it delivers
+let refund = scenario === 'relay-refund';
 
 async function publish() {
   if (!vault) return;
@@ -106,7 +109,19 @@ const server = http.createServer(async (request, response) => {
   for await (const chunk of request) text += chunk;
   const body = JSON.parse(text);
   let reply;
-  if (request.url === '/exchange') {
+  if (request.url === '/quote') {
+    // Relay's stand-in. Real order ids are checked in test/RelayRoute.t.sol.
+    const amount = BigInt(body.amount);
+    const expected = amount * 995n / 10n - (core.exists ? 0n : 10n ** 8n);
+    const order = { salt: hex(BigInt(Date.now())), minimumAmount: expected * 98n / 100n, expectedAmount: expected,
+      deadline: Math.floor(Date.now() / 1000) + 604800 };
+    const id = await rpc(ELYSIUM, 'eth_call', [{ to: state().route, data: calldata(
+      'orderId(address,address,(uint256,uint256,uint256,uint256,uint32))', body.user, body.recipient,
+      `(${BigInt(order.salt)},${amount},${order.minimumAmount},${expected},${order.deadline})`) }, 'latest']);
+    quotes[id] = { amount, expected };
+    reply = { protocol: { v2: { orderId: id, orderData: { salt: order.salt, output: { deadline: order.deadline,
+      payments: [{ minimumAmount: String(order.minimumAmount), expectedAmount: String(expected) }] } } } } };
+  } else if (request.url === '/exchange') {
     const { asset, leverage, isCross } = body.action;
     if (core.agent) {
       Object.assign(core.pos[asset >= 100000 ? asset - 100000 : asset], { lev: leverage, iso: !isCross });
@@ -129,6 +144,7 @@ server.listen(base + 2, '127.0.0.1');
 const run = (...args) => new Promise(resolve => {
   const env = { ...process.env, REHEARSAL: '1', REHEARSAL_DIR: dir, REHEARSAL_OWNER: OWNER };
   if (scenario === 'rescue-open') env.REHEARSAL_STOP = 'close';
+  if (scenario === 'rescue-early') env.REHEARSAL_STOP = 'configure';
   const child = spawn(process.execPath, ['mainnet/test.mjs', ...args], { env, windowsHide: true });
   for (const stream of [child.stdout, child.stderr]) stream.on('data', d => process.stdout.write(d));
   child.on('close', resolve);
@@ -143,6 +159,7 @@ const state = () => {
 
 // Carries what the bridges and HyperCore would carry
 let next;
+let nextElysium;
 let finished = false;
 async function relay() {
   const INBOX_MESSAGE = topic('InboxMessageDelivered(uint256,bytes)');
@@ -177,6 +194,28 @@ async function relay() {
         }
       }
     }
+    const topElysium = Number(await rpc(ELYSIUM, 'eth_blockNumber', []));
+    if (topElysium >= nextElysium) {
+      const logs = await rpc(ELYSIUM, 'eth_getLogs',
+        [{ fromBlock: hex(nextElysium), toBlock: hex(topElysium), address: ADDR.depository }]);
+      nextElysium = topElysium + 1;
+      for (const l of logs) {
+        const q = quotes['0x' + l.data.slice(2 + 3 * 64, 2 + 4 * 64)];
+        if (!q || word(l.data, 2) !== q.amount) throw new Error('a deposit that matches no quote');
+        if (refund) {
+          refund = false;
+          await rpc(ELYSIUM, 'anvil_setBalance', [ADDR.depository, hex(H)]);
+          await rpc(ELYSIUM, 'anvil_impersonateAccount', [ADDR.depository]);
+          await rpc(ELYSIUM, 'eth_sendTransaction', [{ from: ADDR.depository, to: ADDR.usdc, gas: '0x30d40',
+            data: calldata('transfer(address,uint256)', returnVault, q.amount) }]);
+          console.log('   [relay] sends the money back');
+          continue;
+        }
+        core.exists = true;
+        core.usdc += q.expected;
+        await publish();
+      }
+    }
     await sleep(300);
   }
 }
@@ -209,6 +248,7 @@ try {
   }
   await sleep(1500);
   next = Number(await rpc(HYPER, 'eth_blockNumber', []));
+  nextElysium = Number(await rpc(ELYSIUM, 'eth_blockNumber', []));
   const relaying = relay().catch(e => {
     console.log('RELAY', e);
     process.exitCode = 1;
@@ -218,26 +258,26 @@ try {
 
   await run(); // takes the address, then asks for HYPE
   await setBalance(HYPER, state().bot, 6n * H / 10n);
-  await run(); // deploys, then asks for activation
-  core.exists = true;
-  core.usdc = 10n ** 8n;
-  await publish();
-  // under load the fork can take a while to show it, and the script would stop and ask again
-  const exists = { to: precompile('810'), data: encode('f(address)', vault) };
-  for (let i = 0; BigInt(await rpc(HYPER, 'eth_call', [exists, 'latest'])) !== 1n; i++) {
-    if (i === 60) throw new Error('the activation never showed up on the fork');
-    await sleep(500);
+  if (scenario === 'relay-refund') {
+    const first = run(); // waits for a delivery that never comes
+    while (!state().relays?.activation) await sleep(500);
+    const held = async () => word(await rpc(ELYSIUM, 'eth_call',
+      [{ to: ADDR.usdc, data: calldata('balanceOf(address)', returnVault) }, 'latest']), 0);
+    await first;
+    if (await held() !== 2500000n) throw new Error('the refund did not reach the return vault');
   }
-  await sleep(1500);
-  if (scenario === 'rescue-early') await run('return');
+  if (scenario === 'rescue-early') {
+    await run(); // up to the setup
+    await run('return');
+  }
   else {
     let exited = false;
-    const running = run().then(() => { exited = true; }); // setup, then waits ten minutes
+    const running = run().then(() => { exited = true; }); // deploys, activates, sets up, then waits ten minutes
     while (!exited && !state().done?.configure) await sleep(1000);
     if (exited) throw new Error('the script stopped before the ten minute wait');
     await rpc(HYPER, 'evm_increaseTime', [660]);
     await running;
-    if (scenario !== 'full') await run('return');
+    if (scenario !== 'full' && scenario !== 'relay-refund') await run('return');
     else {
       // the next day: the bridge has paid out
       await setCode(HYPER, ADDR.outbox, 'FakeAnswers');
