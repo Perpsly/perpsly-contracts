@@ -6,9 +6,10 @@
 | --- | --- | --- |
 | Factory owner | Replace the bot, pause, hand over ownership | Withdraw funds, change a vault's terms |
 | Bot | Trade within the limits below, buy back, move funds between the two vaults | Withdraw funds, pick other markets, sides or leverage |
-| Creator | Take the fee stream back after 7 days, only if the config allows it | Touch fees already collected |
+| Creator | Withdraw their own share. Take the fee stream back once the bot has been silent for 30 days | Change the share, or touch the token's part |
 | Anyone | Deploy, collect, bridge, note the pool price, revoke the setup key | Open positions |
 | Anyone, after 14 days without the bot | Close positions, swap USDC to HYPE, send funds home | Open positions |
+| Any plain wallet, after 30 days without a beat | Buy back and burn in small portions | Withdraw funds |
 
 The owner should be a multisig in production.
 
@@ -16,17 +17,25 @@ The owner should be a multisig in production.
 
 | Limit | Value |
 | --- | --- |
-| Markets, side, leverage | Fixed in the config, isolated margin only |
+| PERPSLY share | 10% of collected fees, never of profit |
+| Creator share | At most 30%, fixed in the config |
+| Markets, side, leverage | Fixed in the config, at most 5x, isolated margin only |
 | Order price | Within 1% of the Hyperliquid oracle |
 | Daily volume | 3 times the vault's full exposure |
 | Buyback price | Within 5% of the pool price, and 10% of a reading 5 to 60 minutes old |
 | Buyback frequency | Once every 5 minutes |
+| Public buyback | At most 0.25 HYPE, once an hour, only after 30 days of silence |
+| Buyback caller | A wallet without code, which rules out contracts and EIP-7702 wallets |
 | Bridge minimum | 0.2 HYPE |
 | Pause | Stops opening, funding and buybacks, never closing or returning funds |
 
 ## Known risks
 
-- **Stolen bot key.** The thief cannot withdraw, but can lose money through bad trades. At the prototype limits the worst case is roughly 3% of exposure per day: about 15% of capital at 5x leverage and 30% at 10x. These limits need tightening before launch.
+- **Stolen bot key.** The thief cannot withdraw, but can lose money through bad trades. The worst case is roughly 3% of exposure per day, about 15% of capital at 5x leverage, until the owner replaces the key. This is an accepted risk: tighter limits would also hold back honest trading. The thief could also time buybacks against their own trades, within the price limits above.
+- **Price readings.** Anyone may call `mark`, also right after moving the price. A reading limits how far a buyback can be pushed, but does not prove a fair price. The bot is expected to check the price itself.
+- **Public buybacks.** One public buyback is too small to repay the fees of pumping the pool. Holding a pump through several of them could pay in a pool nobody else trades. This only applies after 30 days of silence.
+- **Silence is final for streams.** A bot that fails to beat for 30 days lets every creator leave for good, even if it traded normally. The heartbeat needs its own monitoring.
+- **PERPSLY launch wallet.** If the key or salt of the wallet that is to launch PERPSLY is lost, the burner's HYPE has nothing to buy and stays locked.
 - **Off-chain rules.** Reserve handling and take profit are up to the bot. The contracts do not enforce them.
 - **External dependencies.** The system relies on Montra's hook, router and lens, on Elysium's bridge and inbox, and on Hyperliquid's oracle and precompiles.
 - **Leverage.** Positions can be liquidated. Fees put into them can be lost entirely.
@@ -34,7 +43,6 @@ The owner should be a multisig in production.
 ## Not implemented
 
 - Payouts to holders
-- A platform share of fees
 
 ## Verified
 
@@ -42,7 +50,9 @@ The owner should be a multisig in production.
 | --- | --- |
 | The vault collects Montra fees, for new and existing tokens | Fork tests |
 | Buyback and burn through Montra's router | Fork tests |
-| Creator exit after the delay, and refusal without the right | Fork tests |
+| Fee split, creator payouts and the PERPSLY buyback, including fees that arrive before PERPSLY launches | Fork tests |
+| Silence: creators reclaim streams, anyone buys back, and both stop when the bot returns | Fork tests |
+| Pumping the pool around one public buyback loses money, at four sizes from 1 to 100 HYPE | Fork tests |
 | Withdrawal over ArbSys and return through the inbox | Simulation on live nodes |
 | Oracle prices for HYPE, NVDA and SP500 | Simulation on live nodes |
 | Order encoding, price, volume and margin checks | Fork tests with mocked precompile answers |

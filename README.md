@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-Perpsly pairs a token on Elysium with perpetual positions on Hyperliquid. The creator fees a token earns on Montra open positions the creator chose at launch. Profit comes home to buy the token back and burn it.
+Perpsly pairs a token on Elysium with perpetual positions on Hyperliquid. The creator fees a token earns on Montra open positions the creator chose at launch. Profit comes home to buy the token back and burn it. A tenth of all fees buys back and burns PERPSLY.
 
 This repository holds the vault contracts that custody those fees, with their tests and test tooling.
 
@@ -13,7 +13,7 @@ This repository holds the vault contracts that custody those fees, with their te
 
 ## How it works
 
-Every token gets two vaults with addresses derived from its terms. Neither vault can send funds anywhere except to the other one, or into a buyback.
+Every token gets two vaults with addresses derived from its terms. The token's money can only move between the two vaults or into a buyback. The PERPSLY share leaves when fees are collected, and the creator withdraws their own share.
 
 ```mermaid
 flowchart LR
@@ -22,6 +22,8 @@ flowchart LR
   T <--> C[HyperCore account<br/>owned by TradeVault]
   T -- inbox --> F
   F --> B[Buyback and burn]
+  F -- 10% --> P[PerpslyBurner<br/>buys and burns PERPSLY]
+  F -- 0 to 30% --> K[Token creator]
 ```
 
 The bot decides when to trade. The contracts decide which markets, which side, how much leverage, how far from the oracle, how much per day, and where the money may go. See [architecture](docs/architecture.md) and [security model](docs/security.md).
@@ -39,8 +41,10 @@ The bot decides when to trade. The contracts decide which markets, which side, h
 
 | Contract | Chain | Role |
 | --- | --- | --- |
-| `PerpslyFactory` | both | Deploys vaults, names the bot, holds the pause switch |
+| `PerpslyFactory` | both | Checks configs, deploys vaults, names the bot, holds the pause switch and the bot's heartbeat |
 | `FeeVault` | Elysium | Collects and splits fees, buys back and burns, bridges to HyperEVM |
+| `PerpslyBurner` | Elysium | Buys back and burns PERPSLY with its tenth of all fees |
+| `Buyback` | Elysium | Shared base of the two contracts above |
 | `TradeVault` | HyperEVM | Owns the HyperCore account, places orders within fixed limits |
 | `Core` | HyperEVM | Library for HyperCore precompiles and CoreWriter actions |
 
