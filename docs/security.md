@@ -40,9 +40,9 @@ The owner should be a multisig in production.
 - **External dependencies.** The system relies on Montra's hook, router and lens, on Elysium's bridge and inbox, and on Hyperliquid's oracle and precompiles.
 - **Leverage.** Positions can be liquidated. Fees put into them can be lost entirely.
 
-## Not implemented
+## Out of scope
 
-- Payouts to holders
+The first version has no payouts to holders. Profit only buys the token back and burns it.
 
 ## Verified
 
