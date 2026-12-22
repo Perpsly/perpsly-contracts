@@ -222,12 +222,19 @@ try {
   core.exists = true;
   core.usdc = 10n ** 8n;
   await publish();
+  // under load the fork can take a while to show it, and the script would stop and ask again
+  const exists = { to: precompile('810'), data: encode('f(address)', vault) };
+  for (let i = 0; BigInt(await rpc(HYPER, 'eth_call', [exists, 'latest'])) !== 1n; i++) {
+    if (i === 60) throw new Error('the activation never showed up on the fork');
+    await sleep(500);
+  }
   await sleep(1500);
   if (scenario === 'rescue-early') await run('return');
   else {
     let exited = false;
     const running = run().then(() => { exited = true; }); // setup, then waits ten minutes
     while (!exited && !state().done?.configure) await sleep(1000);
+    if (exited) throw new Error('the script stopped before the ten minute wait');
     await rpc(HYPER, 'evm_increaseTime', [660]);
     await running;
     if (scenario !== 'full') await run('return');
