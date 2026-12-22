@@ -18,8 +18,9 @@ Every token gets two vaults with addresses derived from its terms. The token's m
 ```mermaid
 flowchart LR
   M[Montra creator fees] --> F[FeeVault<br/>Elysium]
-  F -- official bridge --> T[TradeVault<br/>HyperEVM]
-  T <--> C[HyperCore account<br/>owned by TradeVault]
+  F -- "Relay, in seconds" --> C[HyperCore account<br/>owned by TradeVault]
+  F -. "official bridge, fallback" .-> T[TradeVault<br/>HyperEVM]
+  T <--> C
   T -- inbox --> F
   F --> B[Buyback and burn]
   F -- 10% --> P[PerpslyBurner<br/>buys and burns PERPSLY]
@@ -41,8 +42,9 @@ The bot decides when to trade. The contracts decide which markets, which side, h
 
 | Contract | Chain | Role |
 | --- | --- | --- |
-| `PerpslyFactory` | both | Checks configs, deploys vaults, names the bot, holds the pause switch and the bot's heartbeat |
-| `FeeVault` | Elysium | Collects and splits fees, buys back and burns, bridges to HyperEVM |
+| `PerpslyFactory` | both | Checks configs, deploys vaults, names the bot and the route, holds the pause switch and the bot's heartbeat |
+| `FeeVault` | Elysium | Collects and splits fees, buys back and burns, sends the rest to trading |
+| `RelayRoute` | Elysium | Swaps HYPE to USDC and builds a Relay order that can only pay the token's own account |
 | `PerpslyBurner` | Elysium | Buys back and burns PERPSLY with its tenth of all fees |
 | `Buyback` | Elysium | Shared base of the two contracts above |
 | `TradeVault` | HyperEVM | Owns the HyperCore account, places orders within fixed limits |

@@ -4,10 +4,10 @@
 
 | Role | Can | Cannot |
 | --- | --- | --- |
-| Factory owner | Replace the bot, pause, hand over ownership | Withdraw funds, change a vault's terms |
+| Factory owner | Replace the bot, pause, hand over ownership, replace the route three days after announcing it | Withdraw funds from a vault, change a vault's terms |
 | Bot | Trade within the limits below, buy back, move funds between the two vaults | Withdraw funds, pick other markets, sides or leverage |
 | Creator | Withdraw their own share. Take the fee stream back once the bot has been silent for 30 days | Change the share, or touch the token's part |
-| Anyone | Deploy, collect, bridge, note the pool price, revoke the setup key | Open positions |
+| Anyone | Deploy, collect, note the pool price, revoke the setup key, use the official bridge if nothing was sent for two days | Open positions |
 | Anyone, after 14 days without the bot | Close positions, swap USDC to HYPE, send funds home | Open positions |
 | Any plain wallet, after 30 days without a beat | Buy back and burn in small portions | Withdraw funds |
 
@@ -27,12 +27,20 @@ The owner should be a multisig in production.
 | Buyback budget | A quarter of the vault's buyback money per day, or 1 HYPE if that is more |
 | Public buyback | At most 0.25 HYPE, once an hour, only after 30 days of silence |
 | Buyback caller | A wallet without code, which rules out contracts and EIP-7702 wallets |
+| Relay recipient | The token's own HyperCore account, built into the order id |
+| Relay order | At most 1,000 USDC. The account receives at least 97%, less 1.05 USDC for a possible activation |
+| Swap to USDC | At most 2% above the pool's ten minute average, fee included |
+| Route change | Three days after it was announced |
 | Bridge minimum | 0.2 HYPE |
 | Pause | Stops opening, funding and buybacks, never closing or returning funds |
 
 ## Known risks
 
 - **Stolen bot key.** The thief cannot withdraw, but can lose money through bad trades. The worst case is roughly 3% of exposure per day, about 15% of capital at 5x leverage, until the owner replaces the key. This is an accepted risk: tighter limits would also hold back honest trading. The thief could also time buybacks against their own trades and take a good part of a day's buyback budget.
+- **Relay.** Money in an order depends on Relay until it is delivered or refunded. A contract has no documented way to recover a refund that failed. With a stolen bot key, someone could deposit under an order Relay never saw, which gains them nothing but could strand up to 1,000 USDC at a time until the owner pauses.
+- **Route change.** After three days' notice the owner could name a route that keeps the trading fees passing through it. It cannot reach positions, buyback money or the creator's share. Watch `RouteProposed`.
+- **Money during setup.** The contract cannot refuse USDC sent to its account before the setup key is dropped. The bot must send only the activation transfer until then.
+- **USDC refunds after silence.** USDC that Relay returns to a `FeeVault` can only leave through `relay`. If the bot never comes back, it stays there.
 - **Price readings.** Anyone may call `mark`, also right after moving the price. A reading limits how far a buyback can be pushed, but does not prove a fair price. The bot is expected to check the price itself.
 - **Public buybacks.** One public buyback is too small to repay the fees of pumping the pool. Holding a pump through several of them could pay in a pool nobody else trades. This only applies after 30 days of silence.
 - **Silence is final for streams.** A bot that fails to beat for 30 days lets every creator leave for good, even if it traded normally. The heartbeat needs its own monitoring.
@@ -40,7 +48,7 @@ The owner should be a multisig in production.
 - **Owner.** The owner cannot withdraw, but can freeze buybacks and new positions while the bot keeps beating.
 - **Split fees.** A vault cannot collect from a Montra fee splitter. The site must not connect such tokens.
 - **Off-chain rules.** Reserve handling and take profit are up to the bot. The contracts do not enforce them.
-- **External dependencies.** The system relies on Montra's hook, router and lens, on Elysium's bridge and inbox, and on Hyperliquid's oracle and precompiles.
+- **External dependencies.** The system relies on Montra's hook, router and lens, on Relay and the USDC/WHYPE pool, on Elysium's bridge and inbox, and on Hyperliquid's oracle and precompiles.
 - **Leverage.** Positions can be liquidated. Fees put into them can be lost entirely.
 
 ## Out of scope
@@ -56,7 +64,10 @@ The first version has no payouts to holders. Profit only buys the token back and
 | Fee split, creator payouts and the PERPSLY buyback, including fees that arrive before PERPSLY launches | Fork tests |
 | Silence: creators reclaim streams, anyone buys back, and both stop when the bot returns | Fork tests |
 | Pumping the pool around one public buyback loses money, at four sizes from 1 to 100 HYPE | Fork tests |
-| Withdrawal over ArbSys and return through the inbox | Simulation on live nodes |
+| Order ids equal to those Relay's API returned for four real quotes | Fork tests |
+| The Relay deposit names the vault as depositor, and no order can pay another account | Fork tests |
+| Moving the USDC pool to exploit a transfer is refused or loses money | Fork tests |
+| Swap and Relay deposit, withdrawal over ArbSys and return through the inbox | Simulation on live nodes |
 | Oracle prices for HYPE, NVDA and SP500 | Simulation on live nodes |
 | Order encoding, price, volume and margin checks | Fork tests with mocked precompile answers |
 
@@ -69,4 +80,5 @@ These need real funds, and the [mainnet test](mainnet-test.md) is designed to an
 - Whether Hyperliquid fills orders submitted by the contract
 - Whether the throwaway key can set isolated margin and is reliably dropped afterwards
 - Whether unified account mode works for a contract account and `xyz` markets
-- The actual duration and cost of the bridge in both directions
+- Whether Relay fills an order deposited by a contract, and what a new account receives
+- The actual duration and cost of Relay and of the bridge in both directions

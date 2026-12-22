@@ -40,7 +40,7 @@ The bot calls `beat` on the Elysium factory at least daily. After 30 days withou
 
 - A creator can call `reclaimStream`. It collects and splits what was earned, then makes the creator the fee recipient on Montra. This is final.
 - Any plain wallet can call `buyback`, for at most 0.25 HYPE per hour and vault, under the same price checks. The pause switch no longer applies.
-- `bridge` is refused, and money waiting to be bridged joins the buybacks.
+- `relay` and `bridge` are refused, and money waiting to be sent joins the buybacks.
 
 The next beat ends this state. `TradeVault` keeps its own clock: after 14 days without a bot action, anyone can close positions and send the funds home.
 
@@ -48,20 +48,35 @@ The next beat ends this state. `TradeVault` keeps its own clock: after 14 days w
 
 1. Montra credits creator fees to the `FeeVault`.
 2. Anyone calls `collect`. The vault claims the fees and splits them as above.
-3. Anyone calls `bridge` once the trading share reaches 0.2 HYPE. Elysium's official bridge carries it to the `TradeVault`, which takes about a day.
-4. The bot moves HYPE to the vault's HyperCore account with `toCore`, and swaps it for USDC with `convert`.
+3. The bot calls `relay` with a quote from Relay. The trading share becomes USDC and arrives on the vault's HyperCore account, usually within seconds.
+4. If Relay is not available, the bot calls `bridge` instead. The official bridge carries HYPE to the `TradeVault` in about a day, and the bot moves it on with `toCore` and `convert`.
 5. The bot calls `open` and `close`. The contract checks each order and submits it through CoreWriter.
 6. Funds return with `homeFromCore` and `homeToElysium`, and arrive in the `FeeVault` as buyback money.
 7. The bot calls `buyback`, within a daily budget. The vault buys the token through Montra's router and burns it.
+
+## Relay
+
+Relay delivers to HyperCore from its own funds and is repaid from a deposit on Elysium. Its deposit contract stores no recipient. It knows an order only by its id, which is the EIP-712 hash of the order's terms.
+
+A contract that deposits under an id from outside cannot tell who will be paid. `RelayRoute` therefore computes the id itself:
+
+- The bot supplies a salt, the USDC amount, the minimum and expected output, and a deadline.
+- The route fills in the rest: the token's own HyperCore account as the only recipient, the `FeeVault` and that same account for refunds, Relay's solver, and no fees to third parties.
+- Relay looks the order up by its id. If the bot asked Relay for an order with another recipient, the ids differ and the order is never filled.
+
+Relay accepts USDC on Elysium, so the route first buys the exact amount in the USDC/WHYPE pool. It may cost at most 2% more than the pool's own ten minute average, fee included. HYPE that was not needed goes back to the vault. USDC that Relay refunds is used by the next order.
+
+Vaults cannot be changed, but Relay may change its order format. The factory's owner can therefore name another route, three days after announcing it on chain. The official bridge does not depend on the route.
 
 ## Account setup
 
 CoreWriter has no action for leverage or isolated margin, so an API key has to set them once.
 
-1. `startSetup` registers a throwaway key on the vault's HyperCore account. No fee money can reach the account at this stage.
-2. The key sets isolated margin and leverage for each market.
-3. `finishSetup` reads the result back through a precompile, reverts on any mismatch, and replaces the key with an address nobody holds a key for.
-4. Funds can move only after a further ten minutes. The vault can never return to setup.
+1. A small first transfer through Relay activates the account. Hyperliquid keeps 1 USDC of it. The bot sends no more until step 5.
+2. `startSetup` registers a throwaway key on the account.
+3. The key sets isolated margin and leverage for each market.
+4. `finishSetup` reads the result back through a precompile, reverts on any mismatch, and replaces the key with an address nobody holds a key for.
+5. Orders and HYPE transfers are possible only after a further ten minutes. The vault can never return to setup.
 
 `open` checks margin mode and leverage again on every order.
 

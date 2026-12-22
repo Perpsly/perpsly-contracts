@@ -1,6 +1,6 @@
 # Internal review
 
-Date: 2026-12-22. Scope: every contract in `contracts/src`.
+Date: 2026-12-22. Scope: every contract in `contracts/src`. `RelayRoute` and the changes around it were added after the first round and are covered in their own section.
 
 This review was done by the team that wrote the contracts. It is not an independent audit, and it does not replace one: authors tend to miss what they already assumed. No behaviour on the live HyperCore was tested.
 
@@ -51,6 +51,18 @@ Only the bot could buy back. After 30 days of silence anyone may now do so in sm
 ### 6. Fee splits
 
 A split token pays a `FeeSplitter`, not the pool's recipient. A creator could hand their slot to a vault, but the vault has no call to collect from a splitter, so those fees would stay there. The contracts cannot prevent the handover. The site must only connect tokens whose whole creator fee belongs to one ordinary recipient.
+
+## Relay route
+
+Depositing into Relay under an id supplied by the bot would have let a stolen key send trading fees to any address. The route builds the id itself, so the recipient is not the bot's choice. Reviewed and tested:
+
+- Ids match those Relay returned for four real quotes, for new and active accounts
+- Wrong output, deadline, size and repeated orders are refused
+- A pool moved far from its average is refused, and moving it slightly costs the attacker more than it earns
+- Unused HYPE and refunded USDC return to the vault's trading money and to no other pot
+- A stranger can no longer force money onto the slow bridge
+
+What remains is listed under known risks in the [security model](security.md).
 
 ## Accepted risks
 
