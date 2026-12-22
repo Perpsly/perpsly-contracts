@@ -24,6 +24,7 @@ The owner should be a multisig in production.
 | Daily volume | 3 times the vault's full exposure |
 | Buyback price | Within 5% of the pool price, and 10% of a reading 5 to 60 minutes old |
 | Buyback frequency | Once every 5 minutes |
+| Buyback budget | A quarter of the vault's buyback money per day, or 1 HYPE if that is more |
 | Public buyback | At most 0.25 HYPE, once an hour, only after 30 days of silence |
 | Buyback caller | A wallet without code, which rules out contracts and EIP-7702 wallets |
 | Bridge minimum | 0.2 HYPE |
@@ -31,11 +32,13 @@ The owner should be a multisig in production.
 
 ## Known risks
 
-- **Stolen bot key.** The thief cannot withdraw, but can lose money through bad trades. The worst case is roughly 3% of exposure per day, about 15% of capital at 5x leverage, until the owner replaces the key. This is an accepted risk: tighter limits would also hold back honest trading. The thief could also time buybacks against their own trades, within the price limits above.
+- **Stolen bot key.** The thief cannot withdraw, but can lose money through bad trades. The worst case is roughly 3% of exposure per day, about 15% of capital at 5x leverage, until the owner replaces the key. This is an accepted risk: tighter limits would also hold back honest trading. The thief could also time buybacks against their own trades and take a good part of a day's buyback budget.
 - **Price readings.** Anyone may call `mark`, also right after moving the price. A reading limits how far a buyback can be pushed, but does not prove a fair price. The bot is expected to check the price itself.
 - **Public buybacks.** One public buyback is too small to repay the fees of pumping the pool. Holding a pump through several of them could pay in a pool nobody else trades. This only applies after 30 days of silence.
 - **Silence is final for streams.** A bot that fails to beat for 30 days lets every creator leave for good, even if it traded normally. The heartbeat needs its own monitoring.
 - **PERPSLY launch wallet.** If the key or salt of the wallet that is to launch PERPSLY is lost, the burner's HYPE has nothing to buy and stays locked.
+- **Owner.** The owner cannot withdraw, but can freeze buybacks and new positions while the bot keeps beating.
+- **Split fees.** A vault cannot collect from a Montra fee splitter. The site must not connect such tokens.
 - **Off-chain rules.** Reserve handling and take profit are up to the bot. The contracts do not enforce them.
 - **External dependencies.** The system relies on Montra's hook, router and lens, on Elysium's bridge and inbox, and on Hyperliquid's oracle and precompiles.
 - **Leverage.** Positions can be liquidated. Fees put into them can be lost entirely.

@@ -9,7 +9,7 @@ Perpsly pairs a token on Elysium with perpetual positions on Hyperliquid. The cr
 
 This repository holds the vault contracts that custody those fees, with their tests and test tooling.
 
-> **Status: prototype.** The contracts have not been audited or deployed. Do not use them with real funds.
+> **Status: prototype.** The contracts have not been deployed or independently audited. The team's own findings are in the [internal review](docs/internal-review.md). Do not use them with real funds.
 
 ## How it works
 

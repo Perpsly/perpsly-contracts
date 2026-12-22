@@ -1,0 +1,75 @@
+# Internal review
+
+Date: 2026-12-22. Scope: every contract in `contracts/src`.
+
+This review was done by the team that wrote the contracts. It is not an independent audit, and it does not replace one: authors tend to miss what they already assumed. No behaviour on the live HyperCore was tested.
+
+## Method
+
+- Line by line reading of the contracts, and of Montra's published rules for fee recipients, claims and splits
+- Attack scenarios on forks of live Elysium, against Montra's own contracts
+- Static analysis with `forge lint`
+- Fuzzing of the fee split over random terms and volumes
+- Fifteen deliberate mistakes put into copies of the contracts, to see whether a test fails
+- Read-only calls to the live precompiles for delisted and unknown markets
+
+## Findings
+
+| # | Severity | Finding | Status |
+| --- | --- | --- | --- |
+| 1 | High | A stolen bot key could take a large part of a buyback pot | Fixed |
+| 2 | High | A config that cannot be deployed still had an address fees could be sent to | Fixed |
+| 3 | Medium | A changed market limit could trap HYPE bridged to a vault not yet deployed | Fixed |
+| 4 | Medium | An EIP-7702 wallet passed the check that a buyback caller is a plain wallet | Fixed |
+| 5 | Medium | Without the bot, buyback money could never leave the `FeeVault` | Fixed |
+| 6 | Medium | Fees of a token with a Montra fee split cannot be collected by a vault | Must be refused by the site |
+| 7 | Low | No test proved that closing orders are reduce-only | Test added |
+| 8 | Low | The first step of an ownership handover emitted no event | Fixed |
+
+### 1. Stolen bot key and the buyback pot
+
+`buyback` compares the price with a reading anyone can record. A thief with the bot key could pump the pool, record that price, wait five minutes, spend the pot at it and sell. On a fork, one buyback out of a 20 HYPE pot earned the thief between 2.5 and 7.5 HYPE, and it could be repeated every five minutes.
+
+The bot now has a daily budget per vault: a quarter of the day's money, or 1 HYPE if that is more. A theft is slowed down enough for the owner to replace the key. `PerpslyBurner` has the same limit.
+
+### 2. Configs that cannot be deployed
+
+`addressesOf` accepted any config. A token launched with invalid terms would have paid its fees for good to an address where no vault could ever exist. The factory now applies the same checks on both chains, before it returns an address.
+
+### 3. Changed market limits
+
+`TradeVault` read a market's maximum leverage while deploying. Had Hyperliquid lowered it after a token launched, the vault could not have been deployed and HYPE already bridged to its address would have been out of reach. The check now happens in `startSetup`, and funds can be sent home without it.
+
+### 4. EIP-7702 wallets
+
+Such a wallet is its own `tx.origin` but can run code, so it could have moved the price, bought back and sold in one transaction. Callers with code are now refused.
+
+### 5. Missing bot
+
+Only the bot could buy back. After 30 days of silence anyone may now do so in small portions, and creators can take their fee stream back.
+
+### 6. Fee splits
+
+A split token pays a `FeeSplitter`, not the pool's recipient. A creator could hand their slot to a vault, but the vault has no call to collect from a splitter, so those fees would stay there. The contracts cannot prevent the handover. The site must only connect tokens whose whole creator fee belongs to one ordinary recipient.
+
+## Accepted risks
+
+- **Trading with a stolen key.** About 3% of exposure per day, or 15% of capital at 5x leverage. The team decided to keep this limit.
+- **Day limit and closing.** The bot's closing orders count towards the daily volume. If the limit is used up, the owner has to pause before the bot can close more that day.
+- **Owner.** The owner cannot withdraw, but can freeze buybacks and new positions for as long as the bot keeps beating. The owner should be a multisig.
+- **Setup key.** `finishSetup` asks HyperCore to drop the setup key, but a contract cannot read whether it did. The key could trade outside the limits, though not withdraw. The operator must verify this off chain before funds move, and anyone can repeat the request with `revokeAgent`.
+- **Montra.** Buybacks need Montra's hook, router and lens. If one of them stopped working, buyback money would stay locked.
+
+## Checked and found sound
+
+- Only the pool's recipient can claim on Montra, so nobody can push fees into a vault past the split.
+- Refund addresses of the return bridge hold no code on HyperEVM, so they are not aliased. An expired ticket pays the `FeeVault`.
+- Delisted markets still answer position, price and market queries, so they do not block a vault's other positions.
+- Vault implementations cannot be initialised, and clones only once.
+- The creator's payout cannot block the collection of fees.
+
+## Before launch
+
+- Run the [mainnet test](mainnet-test.md)
+- Verify that the setup key is dropped on the live exchange
+- Have someone who did not write the code review it, especially `Buyback` and `TradeVault`

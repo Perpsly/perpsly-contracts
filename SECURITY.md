@@ -14,4 +14,4 @@ Out of scope: `contracts/test`, `contracts/dryrun` and `contracts/mainnet`, whic
 
 ## Status
 
-The contracts are a prototype. They have not been audited or deployed. Known risks and open questions are listed in the [security model](docs/security.md).
+The contracts are a prototype. They have not been deployed or independently audited. The team's findings are in the [internal review](docs/internal-review.md), known risks and open questions in the [security model](docs/security.md).

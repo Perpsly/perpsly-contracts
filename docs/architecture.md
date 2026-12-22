@@ -52,7 +52,7 @@ The next beat ends this state. `TradeVault` keeps its own clock: after 14 days w
 4. The bot moves HYPE to the vault's HyperCore account with `toCore`, and swaps it for USDC with `convert`.
 5. The bot calls `open` and `close`. The contract checks each order and submits it through CoreWriter.
 6. Funds return with `homeFromCore` and `homeToElysium`, and arrive in the `FeeVault` as buyback money.
-7. The bot calls `buyback`. The vault buys the token through Montra's router and burns it.
+7. The bot calls `buyback`, within a daily budget. The vault buys the token through Montra's router and burns it.
 
 ## Account setup
 
