@@ -34,6 +34,7 @@ contract PerpslyFactory {
     event OperatorSet(address operator);
     event PausedSet(bool paused);
     event OwnerSet(address owner);
+    event OwnerProposed(address owner);
     event Beat();
 
     error NotOwner();
@@ -89,6 +90,7 @@ contract PerpslyFactory {
     /// @notice First half of a two step handover: the new owner has to accept.
     function transferOwnership(address o) external onlyOwner {
         pendingOwner = o;
+        emit OwnerProposed(o);
     }
 
     function acceptOwnership() external {

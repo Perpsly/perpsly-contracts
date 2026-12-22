@@ -129,6 +129,106 @@ contract TradeVaultTest is T {
         );
     }
 
+    function _orderBytes(uint32 asset, bool isBuy, uint64 px, uint64 sz, bool reduceOnly)
+        internal
+        pure
+        returns (bytes32)
+    {
+        return keccak256(
+            abi.encodePacked(hex"01000001", abi.encode(asset, isBuy, px, sz, reduceOnly, uint8(3), uint128(0)))
+        );
+    }
+
+    /// Whoever closes, and whatever the state, the order is on the other side and reduce-only.
+    function test_closing_can_never_flip_a_position() public {
+        _live();
+        vm.recordLogs();
+        vm.startPrank(bot);
+        v.close(0, HYPE_PX, 1e8); // long: sold
+        v.close(1, NVDA_PX, 2e8); // short: bought back
+        vm.stopPrank();
+        f.setPaused(true);
+        vm.prank(bot);
+        v.close(0, HYPE_PX, 1e8);
+        vm.warp(block.timestamp + 14 days);
+        vm.prank(stranger);
+        v.close(1, NVDA_PX, 2e8);
+        Vm.Log[] memory l = vm.getRecordedLogs();
+        bytes32 sell = _orderBytes(159, false, HYPE_PX, 1e8, true);
+        bytes32 buy = _orderBytes(110_002, true, NVDA_PX, 2e8, true);
+        bytes32[4] memory want = [sell, buy, sell, buy];
+        uint256 n;
+        for (uint256 i; i < l.length; i++) {
+            if (l[i].emitter != WRITER) continue;
+            require(keccak256(abi.decode(l[i].data, (bytes))) == want[n++], "close order");
+        }
+        eq(n, 4, "orders");
+    }
+
+    /// The other actions that touch money or keys, byte for byte.
+    function test_conversion_and_return_bytes() public {
+        _live();
+        vm.recordLogs();
+        vm.startPrank(bot);
+        v.convert(true, HYPE_PX, 1e8);
+        v.convert(false, HYPE_PX, 2e8);
+        v.homeFromCore(3e8);
+        vm.stopPrank();
+        Vm.Log[] memory l = vm.getRecordedLogs();
+        uint256 n;
+        for (uint256 i; i < l.length; i++) {
+            if (l[i].emitter != WRITER) continue;
+            bytes32 got = keccak256(abi.decode(l[i].data, (bytes)));
+            if (n == 0) require(got == _orderBytes(10_107, false, HYPE_PX, 1e8, false), "HYPE sold");
+            if (n == 1) require(got == _orderBytes(10_107, true, HYPE_PX, 2e8, false), "HYPE bought");
+            if (n == 2) {
+                // to the system address, which credits this same contract on HyperEVM, and nowhere else
+                address system = 0x2222222222222222222222222222222222222222;
+                bytes memory want = abi.encodePacked(hex"01000006", abi.encode(system, uint64(150), uint64(3e8)));
+                require(got == keccak256(want), "HYPE home");
+            }
+            n++;
+        }
+        eq(n, 3, "actions");
+        // conversions are held to the oracle and to the day's volume like any trade
+        vm.startPrank(bot);
+        vm.expectRevert(TradeVault.BadPrice.selector);
+        v.convert(true, 65e8, 1e8);
+        vm.expectRevert(TradeVault.BadPrice.selector);
+        v.convert(false, 67e8, 1e8);
+        vm.expectRevert(TradeVault.DayLimit.selector);
+        v.convert(true, HYPE_PX, 230e8);
+        vm.stopPrank();
+        f.setPaused(true);
+        vm.startPrank(bot);
+        vm.expectRevert(TradeVault.NotAllowed.selector);
+        v.convert(true, HYPE_PX, 1e8);
+        v.convert(false, HYPE_PX, 1e8);
+        vm.expectRevert(TradeVault.NotAllowed.selector);
+        v.toCore(1);
+        vm.stopPrank();
+    }
+
+    function test_setup_key_is_replaced() public {
+        _exists(true);
+        _pos(159, 0, 5, true);
+        _pos(10_002, 0, 3, true);
+        vm.startPrank(bot);
+        v.startSetup(agent);
+        vm.recordLogs();
+        v.finishSetup();
+        vm.stopPrank();
+        (, bytes memory a) = _action(0);
+        bytes32 keep = keccak256(abi.encodePacked(hex"01000009", abi.encode(agent, "")));
+        require(a.length == abi.encodePacked(hex"01000009", abi.encode(agent, "")).length, "an agent action");
+        require(keccak256(a) != keep, "not the same key");
+        vm.recordLogs();
+        vm.prank(stranger);
+        v.revokeAgent();
+        (address user,) = _action(0);
+        require(user == address(v), "anyone can repeat it for the vault");
+    }
+
     function test_bot_cannot_trade_badly() public {
         _live();
         vm.startPrank(bot);

@@ -47,6 +47,10 @@ abstract contract Buyback {
     uint256 public constant MAX_DRIFT_BPS = 1_000; // and the price is within 10% of an older reading
     uint256 public constant MARK_MIN_AGE = 5 minutes;
     uint256 public constant MARK_MAX_AGE = 1 hours;
+    // The bot's budget a day. The price checks alone would let a stolen key pump the pool, note that
+    // price, and spend the whole pot at it.
+    uint256 public constant DAY_BPS = 2_500;
+    uint256 public constant DAY_MIN = 1 ether;
     uint256 public constant PUBLIC_MAX = 0.25 ether; // too little to be worth moving the price for
     uint256 public constant PUBLIC_EVERY = 1 hours;
 
@@ -63,6 +67,8 @@ abstract contract Buyback {
     uint256 public oldAt;
     uint256 public lastBuyback;
     uint256 public burned;
+    uint256 public spendDay;
+    uint256 public spentToday;
 
     event BoughtBack(uint256 hypeIn, uint256 tokensBurned);
 
@@ -90,6 +96,14 @@ abstract contract Buyback {
     /// @notice HYPE that may be spent on buybacks.
     function buybackPot() public view virtual returns (uint256);
 
+    /// @notice What the bot may still spend today: a quarter of the day's money, or 1 HYPE if that is more.
+    function budgetLeft() public view returns (uint256) {
+        uint256 spent = block.timestamp / 1 days == spendDay ? spentToday : 0;
+        uint256 budget = (buybackPot() + spent) * DAY_BPS / 10_000;
+        if (budget < DAY_MIN) budget = DAY_MIN;
+        return budget > spent ? budget - spent : 0;
+    }
+
     /// @dev Runs before a public buyback, once the bot is gone.
     function _onSilentBuyback() internal virtual {}
 
@@ -106,7 +120,8 @@ abstract contract Buyback {
         // A plain wallet only, so nobody can move the price in the same transaction. An EIP-7702 wallet
         // has code and could, although it is its own tx.origin.
         if (msg.sender != tx.origin || msg.sender.code.length != 0) revert NotAllowed();
-        if (factory.silent()) {
+        bool silent = factory.silent();
+        if (silent) {
             // the pause does not apply: with nobody left to lift it, it would lock the money in
             if (amount > PUBLIC_MAX) revert TooMuch();
             if (block.timestamp < lastBuyback + PUBLIC_EVERY) revert TooEarly();
@@ -116,6 +131,11 @@ abstract contract Buyback {
             if (block.timestamp < lastBuyback + MARK_MIN_AGE) revert TooEarly();
         }
         if (amount == 0 || amount > buybackPot()) revert TooSmall();
+        if (!silent) {
+            if (amount > budgetLeft()) revert TooMuch();
+            if (block.timestamp / 1 days != spendDay) (spendDay, spentToday) = (block.timestamp / 1 days, 0);
+            spentToday += amount;
+        }
         out = _buyAndBurn(amount);
     }
 

@@ -75,6 +75,12 @@ contract FeeVaultTest is T {
     function test_new_token_fees_reach_the_contract() public {
         (FeeVault v, address token) = _launch(0);
         require(IToken(token).creator() == creator, "the creator stays the creator");
+        // nobody can push fees in past the split, which would turn them all into buyback money
+        ILaunchHook hook = ILaunchHook(IToken(token).hook());
+        bytes32 id = IToken(token).poolId();
+        vm.prank(stranger);
+        vm.expectRevert();
+        hook.claim(id, address(v));
         vm.prank(stranger);
         uint256 got = v.collect();
         near(got, 0.3 ether, 1, "0.6% of 50 HYPE");
@@ -179,7 +185,7 @@ contract FeeVaultTest is T {
     function test_refreshing_the_price_cannot_block_buybacks() public {
         (FeeVault v,) = _launch(0);
         vm.deal(address(this), 10 ether);
-        (bool ok,) = address(v).call{value: 2 ether}("");
+        (bool ok,) = address(v).call{value: 8 ether}("");
         require(ok);
         v.mark();
         vm.warp(block.timestamp + 5 minutes);
@@ -371,6 +377,75 @@ contract FeeVaultTest is T {
         vm.prank(stranger, stranger);
         vm.expectRevert(Buyback.NotAllowed.selector);
         v.buyback(0.1 ether);
+    }
+
+    function test_daily_budget() public {
+        (FeeVault v,) = _launch(0);
+        _fund(address(v), 40 ether);
+        eq(v.budgetLeft(), 10 ether, "a quarter of the pot");
+        v.mark();
+        vm.warp((v.markAt() / 1 days + 1) * 1 days);
+        v.mark();
+        vm.warp(v.markAt() + 6 minutes);
+        vm.prank(bot, bot);
+        vm.expectRevert(Buyback.TooMuch.selector);
+        v.buyback(10 ether + 1);
+        vm.prank(bot, bot);
+        v.buyback(2 ether);
+        eq(v.budgetLeft(), 8 ether, "spending does not shrink the day's budget");
+        vm.deal(address(v), address(v).balance + 4 ether);
+        eq(v.budgetLeft(), 9 ether, "new money adds its quarter");
+        vm.warp((block.timestamp / 1 days + 1) * 1 days);
+        eq(v.budgetLeft(), 42 ether / 4, "a new day");
+        vm.deal(address(v), 0.5 ether);
+        eq(v.budgetLeft(), 1 ether, "small pots are not held up");
+    }
+
+    /// With the bot's key: pump the pool, note that price, wait, buy back at it, sell.
+    function test_stolen_key_takes_a_bounded_part_of_the_pot() public {
+        (FeeVault v, address token) = _launch(0);
+        _fund(address(v), 20 ether);
+        vm.deal(bot, 1_000 ether);
+        vm.startPrank(bot);
+        uint256 bag = Montra.trade(token, true, 600 ether, bot);
+        vm.stopPrank();
+        v.mark();
+        vm.warp(v.markAt() + 6 minutes);
+        vm.prank(bot, bot);
+        vm.expectRevert(Buyback.TooMuch.selector);
+        v.buyback(20 ether);
+        vm.prank(bot, bot);
+        v.buyback(5 ether);
+        vm.warp(v.markAt() + 12 minutes);
+        vm.prank(bot, bot);
+        vm.expectRevert(Buyback.TooMuch.selector);
+        v.buyback(0.1 ether);
+        eq(v.buybackPot(), 15 ether, "three quarters are safe for the day");
+        vm.startPrank(bot);
+        Montra.trade(token, false, bag, bot);
+        vm.stopPrank();
+        require(bot.balance < 1_005 ether, "never more than the budget");
+    }
+
+    /// Any split: every wei collected has one owner, and nobody gets more than their terms.
+    function testFuzz_split(uint16 creatorBps, uint16 buybackBps, uint96 traded) public {
+        Config memory c = _cfg(address(0), creatorBps % 3_001);
+        bytes32 salt = keccak256("fuzz");
+        c.token = Montra.TERMS.predictToken(creator, salt, 0);
+        c.buybackBps = buybackBps % 10_001;
+        (address at,) = f.addressesOf(c);
+        vm.startPrank(creator);
+        Montra.launch(salt, at);
+        vm.stopPrank();
+        _buy(c.token, 0.001 ether + traded % 500 ether);
+        FeeVault v = FeeVault(payable(f.deploy(c)));
+        uint256 got = v.collect();
+        require(got > 0, "fees");
+        uint256 p = address(burner).balance;
+        eq(p + v.creatorPot() + v.tradePot() + v.buybackPot(), got, "sum");
+        eq(address(v).balance, got - p, "held");
+        eq(p, got / 10, "PERPSLY");
+        eq(v.creatorPot(), got * c.creatorBps / 10_000, "creator");
     }
 
     function test_wallet_with_code_cannot_buy_back() public {
