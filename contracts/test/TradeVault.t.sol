@@ -23,7 +23,9 @@ contract TradeVaultTest is T {
 
     function setUp() public {
         vm.createSelectFork("https://rpc.hyperliquid.xyz/evm");
-        f = new PerpslyFactory(address(0xDEAD1), address(new TradeVault(INBOX)), address(this), bot, address(0x9E));
+        f = new PerpslyFactory(
+            address(0xDEAD1), address(new TradeVault(INBOX)), address(this), bot, address(0x9E), address(0)
+        );
         _market(159, "HYPE", 2, 10, 660_000);
         _market(10_002, "xyz:NVDA", 3, 10, 134_000);
         Config memory c;

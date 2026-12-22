@@ -15,6 +15,7 @@ interface IVault {
 contract PerpslyFactory {
     uint256 public constant HYPEREVM = 999;
     uint256 public constant SILENCE = 30 days;
+    uint256 public constant ROUTE_DELAY = 3 days;
     uint256 public constant MAX_CREATOR_BPS = 3_000;
     uint256 public constant MAX_MARKETS = 10;
     uint8 public constant MAX_LEVERAGE = 5;
@@ -29,6 +30,9 @@ contract PerpslyFactory {
     address public operator; // the bot: may only call the bounded functions of the vaults
     bool public paused; // stops new positions and buybacks, never closing or going home
     uint256 public lastBeat; // the bot's last sign of life
+    address public route; // Elysium: the fast way from a FeeVault to its token's HyperCore account
+    address public nextRoute;
+    uint256 public nextRouteAt; // zero when no change is waiting
 
     event VaultDeployed(address indexed vault, address indexed peer, address indexed token, address creator);
     event OperatorSet(address operator);
@@ -36,19 +40,31 @@ contract PerpslyFactory {
     event OwnerSet(address owner);
     event OwnerProposed(address owner);
     event Beat();
+    event RouteProposed(address route, uint256 at);
+    event RouteSet(address route);
 
     error NotOwner();
     error AlreadyDeployed();
     error BadConfig();
     error NotOperator();
+    error TooEarly();
 
     /// @param perpsly address PERPSLY has or will launch at; zero leaves the burner out, and FeeVault
     /// refuses to work without one
-    constructor(address feeImpl, address tradeImpl, address owner_, address operator_, address perpsly) {
+    /// @param route_ the RelayRoute on Elysium, or zero to start with the official bridge alone
+    constructor(
+        address feeImpl,
+        address tradeImpl,
+        address owner_,
+        address operator_,
+        address perpsly,
+        address route_
+    ) {
         feeVaultImpl = feeImpl;
         tradeVaultImpl = tradeImpl;
         owner = owner_;
         operator = operator_;
+        route = route_;
         lastBeat = block.timestamp;
         // skipped on HyperEVM at run time, so the init code and this address stay the same on both chains
         if (block.chainid != HYPEREVM && perpsly != address(0)) {
@@ -72,6 +88,23 @@ contract PerpslyFactory {
     function setPaused(bool p) external onlyOwner {
         paused = p;
         emit PausedSet(p);
+    }
+
+    /// @notice Announce another fast route, or zero for none. Relay may change its order format, and vaults
+    /// cannot be changed. A route handles only fees on their way to trading, but a bad one could take them,
+    /// so everyone can see it coming.
+    function proposeRoute(address r) external onlyOwner {
+        nextRoute = r;
+        nextRouteAt = block.timestamp + ROUTE_DELAY;
+        emit RouteProposed(r, nextRouteAt);
+    }
+
+    /// @notice Use the announced route, once the delay has passed.
+    function applyRoute() external onlyOwner {
+        if (nextRouteAt == 0 || block.timestamp < nextRouteAt) revert TooEarly();
+        route = nextRoute;
+        nextRouteAt = 0;
+        emit RouteSet(route);
     }
 
     /// @notice The bot's sign of life, expected at least daily.

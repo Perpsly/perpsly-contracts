@@ -25,4 +25,5 @@ interface IFactory {
     function paused() external view returns (bool);
     function silent() external view returns (bool);
     function burner() external view returns (address);
+    function route() external view returns (address);
 }

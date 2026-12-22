@@ -7,6 +7,7 @@ import {Config, Market} from "../src/Types.sol";
 import {PerpslyFactory} from "../src/PerpslyFactory.sol";
 import {Buyback, ILaunchHook} from "../src/Buyback.sol";
 import {FeeVault} from "../src/FeeVault.sol";
+import {RelayRoute, RelayOrder} from "../src/RelayRoute.sol";
 import {PerpslyBurner} from "../src/PerpslyBurner.sol";
 
 contract MockArbSys {
@@ -30,12 +31,24 @@ contract FeeVaultTest is T {
     address team = address(0x7EA);
     address perpsly; // where PERPSLY will launch
     PerpslyBurner burner;
+    RelayRoute route;
 
     function setUp() public {
         vm.createSelectFork("https://rpc.montramarkets.xyz");
         perpsly = Montra.TERMS.predictToken(team, keccak256("perpsly"), 0);
+        route = new RelayRoute(
+            0x4cD00E387622C35bDDB9b4c962C136462338BC31,
+            0xD329b88BA62483918c3F6c9421178345cF9EEBc2,
+            0xf70da97812CB96acDF810712Aa562db8dfA3dbEF,
+            0x0729E2a4716d9f7dD17858d5d504426D228697f7
+        );
         f = new PerpslyFactory(
-            address(new FeeVault(address(Montra.ROUTER), Montra.LENS)), address(0xDEAD1), address(this), bot, perpsly
+            address(new FeeVault(address(Montra.ROUTER), Montra.LENS)),
+            address(0xDEAD1),
+            address(this),
+            bot,
+            perpsly,
+            address(route)
         );
         burner = PerpslyBurner(payable(f.burner()));
         vm.etch(address(100), address(new MockArbSys()).code);
@@ -94,6 +107,11 @@ contract FeeVaultTest is T {
         (FeeVault v,) = _launch(0);
         v.collect();
         uint256 pot = v.tradePot();
+        // a stranger must not be able to push the money onto the slow road
+        vm.prank(stranger);
+        vm.expectRevert(Buyback.TooEarly.selector);
+        v.bridge();
+        vm.warp(block.timestamp + 2 days);
         vm.recordLogs();
         vm.prank(stranger);
         eq(v.bridge(), pot, "amount");
@@ -102,8 +120,88 @@ contract FeeVaultTest is T {
         bytes memory d = vm.getRecordedLogs()[0].data;
         (address to,) = abi.decode(d, (address, uint256));
         require(to == v.peer(), "destination");
+        vm.prank(bot);
         vm.expectRevert(Buyback.TooSmall.selector);
         v.bridge();
+    }
+
+    function _order(uint256 salt, uint256 amount) internal view returns (RelayOrder memory) {
+        return RelayOrder(salt, amount, amount * 98, amount * 100, uint32(block.timestamp + 7 days));
+    }
+
+    function test_relay_pays_only_the_own_account() public {
+        (FeeVault v,) = _launch(1_500);
+        v.collect();
+        uint256 pot = v.tradePot();
+        uint256 buy = v.buybackPot();
+        uint256 owed = v.creatorPot();
+        RelayOrder memory o = _order(1, 6e6);
+        vm.prank(stranger);
+        vm.expectRevert(Buyback.NotAllowed.selector);
+        v.relay(o);
+        f.setPaused(true);
+        vm.prank(bot);
+        vm.expectRevert(Buyback.NotAllowed.selector);
+        v.relay(o);
+        f.setPaused(false);
+
+        bytes32 want = route.orderId(address(v), v.peer(), o);
+        vm.prank(bot);
+        require(v.relay(o) == want, "the order names this token's account and refunds this vault");
+        uint256 left = v.tradePot();
+        near(pot - left, 6e6 * route.averagePrice() / 1e18, 200, "spent about 6 dollars of HYPE");
+        eq(v.buybackPot(), buy, "buyback money untouched");
+        eq(v.creatorPot(), owed, "creator untouched");
+        eq(address(v).balance, left + buy + owed, "nothing lost");
+
+        // more than the trading money can buy, though the vault holds more in the other pots
+        o = _order(2, 1_000e6);
+        vm.prank(bot);
+        vm.expectRevert();
+        v.relay(o);
+        _silence();
+        o = _order(3, 1e6);
+        vm.prank(bot);
+        vm.expectRevert(Buyback.NotAllowed.selector);
+        v.relay(o);
+    }
+
+    function test_refunds_are_sent_again() public {
+        (FeeVault v,) = _launch(0);
+        v.collect();
+        vm.startPrank(address(route.depository()));
+        route.usdc().transfer(address(v), 6e6);
+        vm.stopPrank();
+        uint256 pot = v.tradePot();
+        RelayOrder memory o = _order(1, 6e6);
+        vm.prank(bot);
+        v.relay(o);
+        eq(v.tradePot(), pot, "no HYPE spent");
+        eq(route.usdc().balanceOf(address(v)), 0, "sent");
+    }
+
+    function test_route_changes_take_three_days() public {
+        (FeeVault v,) = _launch(0);
+        v.collect();
+        vm.prank(stranger);
+        vm.expectRevert(PerpslyFactory.NotOwner.selector);
+        f.proposeRoute(stranger);
+        vm.expectRevert(PerpslyFactory.TooEarly.selector);
+        f.applyRoute();
+        f.proposeRoute(address(0));
+        vm.warp(block.timestamp + 3 days - 1);
+        vm.expectRevert(PerpslyFactory.TooEarly.selector);
+        f.applyRoute();
+        vm.warp(block.timestamp + 1);
+        f.applyRoute();
+        vm.expectRevert(PerpslyFactory.TooEarly.selector);
+        f.applyRoute(); // one proposal, one change
+        RelayOrder memory o = _order(1, 6e6);
+        vm.prank(bot);
+        vm.expectRevert(Buyback.NotAllowed.selector);
+        v.relay(o);
+        vm.prank(bot);
+        require(v.bridge() > 0, "the official bridge still works");
     }
 
     function test_existing_token_can_join() public {

@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {Config, IFactory} from "./Types.sol";
 import {Buyback, ILaunchHook, ILaunchToken} from "./Buyback.sol";
+import {IRelayRoute, IToken, RelayOrder} from "./RelayRoute.sol";
 
 interface IArbSys {
     function withdrawEth(address destination) external payable returns (uint256);
@@ -11,22 +12,26 @@ interface IArbSys {
 /// @title FeeVault
 /// @notice Elysium half. Montra pays the token's creator fees to this address. A tenth of them buys
 /// back PERPSLY and the creator may keep a share fixed at launch. The rest belongs to the token:
-/// it can only be spent on a buyback of the token, which is burned, or bridged to its own TradeVault.
+/// it can only be spent on a buyback of the token, which is burned, or sent to its own TradeVault.
 contract FeeVault is Buyback {
     IArbSys constant ARBSYS = IArbSys(address(100));
     uint256 public constant PERPSLY_BPS = 1_000; // of collected fees; profit sent home is not charged
     uint256 public constant MIN_BRIDGE = 0.2 ether;
+    uint256 public constant BRIDGE_AFTER = 2 days; // without a transfer, anyone may use the slow bridge
+    IToken public constant USDC = IToken(0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65);
 
     address public peer;
     address public creator;
     uint16 public creatorBps;
     uint16 public buybackBps;
 
-    uint256 public tradePot; // waiting to be bridged
+    uint256 public tradePot; // waiting to be sent to HyperCore
     uint256 public creatorPot; // waiting for the creator; everything else held is for buybacks
+    uint256 public lastSent;
 
     event Collected(uint256 amount, uint256 toPerpsly, uint256 toCreator, uint256 toTrade);
     event Bridged(uint256 amount, uint256 withdrawalId);
+    event Relayed(uint256 usdc, uint256 hypeSpent, bytes32 id);
     event CreatorPaid(address to, uint256 amount);
     event StreamReclaimed(address to);
 
@@ -44,6 +49,7 @@ contract FeeVault is Buyback {
         token = ILaunchToken(cfg.token);
         creatorBps = cfg.creatorBps;
         buybackBps = cfg.buybackBps;
+        lastSent = block.timestamp;
     }
 
     /// @notice Anyone: pull what Montra owes and split it.
@@ -63,13 +69,35 @@ contract FeeVault is Buyback {
         emit Collected(got, toPerpsly, toCreator, toTrade);
     }
 
-    /// @notice Anyone: send the trading share to this token's vault on HyperEVM, over Elysium's own bridge.
+    /// @notice The bot: send trading money to this token's HyperCore account in seconds, through Relay.
+    /// The bot brings the quote, but the account is always this vault's peer. What the order does not need
+    /// stays for the next one, and so does USDC that Relay refunded.
+    function relay(RelayOrder calldata o) external nonReentrant returns (bytes32 id) {
+        if (msg.sender != factory.operator() || factory.paused() || factory.silent()) revert NotAllowed();
+        address route = factory.route();
+        if (route == address(0)) revert NotAllowed();
+        uint256 pot = tradePot;
+        uint256 rest = address(this).balance - pot;
+        tradePot = 0;
+        lastSent = block.timestamp;
+        uint256 refunded = USDC.balanceOf(address(this));
+        if (refunded != 0) require(USDC.transfer(route, refunded), "usdc");
+        id = IRelayRoute(route).send{value: pot}(peer, o);
+        uint256 left = address(this).balance - rest;
+        tradePot = left;
+        emit Relayed(o.amount, pot > left ? pot - left : 0, id);
+    }
+
+    /// @notice Send the trading share to this token's vault on HyperEVM over Elysium's own bridge, which takes
+    /// about a day. The bot's way out if Relay does not work, and anyone's if nothing was sent for BRIDGE_AFTER.
     /// Refused once the bot is silent, because nobody would trade it there.
     function bridge() external nonReentrant returns (uint256 amount) {
         if (factory.silent()) revert NotAllowed();
+        if (msg.sender != factory.operator() && block.timestamp < lastSent + BRIDGE_AFTER) revert TooEarly();
         amount = tradePot;
         if (amount < MIN_BRIDGE) revert TooSmall();
         tradePot = 0;
+        lastSent = block.timestamp;
         uint256 id = ARBSYS.withdrawEth{value: amount}(peer);
         emit Bridged(amount, id);
     }

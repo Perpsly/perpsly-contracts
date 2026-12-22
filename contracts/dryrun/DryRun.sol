@@ -7,6 +7,7 @@ import {Core} from "../src/Core.sol";
 import {PerpslyFactory} from "../src/PerpslyFactory.sol";
 import {FeeVault} from "../src/FeeVault.sol";
 import {TradeVault} from "../src/TradeVault.sol";
+import {RelayRoute, RelayOrder} from "../src/RelayRoute.sol";
 
 /// Never deployed. Sent as eth_call init code, so a live node runs the whole path against real
 /// state and real precompiles, answers with the numbers, and keeps nothing.
@@ -17,7 +18,15 @@ contract DryRunElysium {
             address(1),
             address(this),
             address(this),
-            address(9)
+            address(9),
+            address(
+                new RelayRoute(
+                    0x4cD00E387622C35bDDB9b4c962C136462338BC31,
+                    0xD329b88BA62483918c3F6c9421178345cF9EEBc2,
+                    0xf70da97812CB96acDF810712Aa562db8dfA3dbEF,
+                    0x0729E2a4716d9f7dD17858d5d504426D228697f7
+                )
+            )
         );
         bytes32 salt = keccak256("perpsly dry run");
         Config memory c;
@@ -34,8 +43,12 @@ contract DryRunElysium {
         uint256 got = v.collect();
         v.mark();
         uint256 price = v.markPrice();
+        uint256 pot = v.tradePot();
+        v.relay(RelayOrder(1, 6e6, 5.88e8, 6e8, uint32(block.timestamp + 7 days))); // the real pool and Relay deposit
+        uint256 relayed = pot - v.tradePot();
         uint256 bridged = v.bridge(); // the real ArbSys
-        bytes memory r = abi.encode(got, bridged, v.buybackPot(), bought, price, f.burner().balance, v.creatorPot());
+        bytes memory r =
+            abi.encode(got, bridged, v.buybackPot(), bought, price, f.burner().balance, v.creatorPot(), relayed);
         assembly {
             return(add(r, 32), mload(r))
         }
@@ -49,7 +62,8 @@ contract DryRunHyper {
             address(new TradeVault(0xce59f8B65ad41C9DAE4c07A0571a39824bD92cff)),
             address(this),
             address(this),
-            address(9)
+            address(9),
+            address(0)
         );
         Config memory c;
         c.creator = address(this);
