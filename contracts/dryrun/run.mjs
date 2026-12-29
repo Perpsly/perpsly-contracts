@@ -17,7 +17,7 @@ const res = await Promise.allSettled([
 ]);
 const [e, h] = res;
 console.log('Elysium', e.status === 'rejected' ? 'FAILED ' + e.reason.message : {
-  'fees collected (HYPE)': n(e.value[0], 18), 'sent over ArbSys (HYPE)': n(e.value[1], 18), 'sent as 6 USDC through Relay (HYPE)': n(e.value[7], 18), 'left for buyback (HYPE)': n(e.value[2], 18),
+  'fees collected (HYPE)': n(e.value[0], 18), 'sent over ArbSys (HYPE)': n(e.value[1], 18), 'sent as 6 USDC through Relay (HYPE)': n(e.value[7], 18), 'buyback money, none before profit (HYPE)': n(e.value[2], 18),
   'for PERPSLY (HYPE)': n(e.value[5], 18), 'for the creator (HYPE)': n(e.value[6], 18),
   'tokens bought for 100 HYPE': n(e.value[3], 18), 'pool price (tokens per HYPE)': n(e.value[4], 18) });
 console.log('HyperEVM', h.status === 'rejected' ? 'FAILED ' + h.reason.message : {

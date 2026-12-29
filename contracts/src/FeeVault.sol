@@ -11,11 +11,12 @@ interface IArbSys {
 
 /// @title FeeVault
 /// @notice Elysium half. Montra pays the token's creator fees to this address. A tenth of them buys
-/// back PERPSLY and the creator may keep a share fixed at launch. The rest belongs to the token:
-/// it can only be spent on a buyback of the token, which is burned, or sent to its own TradeVault.
+/// back PERPSLY and the creator may keep a share fixed at launch. All the rest is sent to the token's
+/// own TradeVault. Money that comes home buys the token back and burns it, less the creator's part of profit.
 contract FeeVault is Buyback {
     IArbSys constant ARBSYS = IArbSys(address(100));
     uint256 public constant PERPSLY_BPS = 1_000; // of collected fees; profit sent home is not charged
+    uint256 public constant PROFIT_BPS = 2_000; // of money sent home, the most the creator can be given
     uint256 public constant MIN_BRIDGE = 0.2 ether;
     uint256 public constant BRIDGE_AFTER = 2 days; // without a transfer, anyone may use the slow bridge
     IToken public constant USDC = IToken(0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65);
@@ -23,15 +24,17 @@ contract FeeVault is Buyback {
     address public peer;
     address public creator;
     uint16 public creatorBps;
-    uint16 public buybackBps;
 
     uint256 public tradePot; // waiting to be sent to HyperCore
     uint256 public creatorPot; // waiting for the creator; everything else held is for buybacks
+    uint256 public rewarded; // the creator's part of profit, over the vault's whole life
+    uint256 private swept; // trading money that joined the buybacks without ever being traded
     uint256 public lastSent;
 
     event Collected(uint256 amount, uint256 toPerpsly, uint256 toCreator, uint256 toTrade);
     event Bridged(uint256 amount, uint256 withdrawalId);
     event Relayed(uint256 usdc, uint256 hypeSpent, bytes32 id);
+    event CreatorRewarded(uint256 amount);
     event CreatorPaid(address to, uint256 amount);
     event StreamReclaimed(address to);
 
@@ -48,7 +51,6 @@ contract FeeVault is Buyback {
         creator = cfg.creator;
         token = ILaunchToken(cfg.token);
         creatorBps = cfg.creatorBps;
-        buybackBps = cfg.buybackBps;
         lastSent = block.timestamp;
     }
 
@@ -60,7 +62,7 @@ contract FeeVault is Buyback {
         got = address(this).balance - before;
         uint256 toPerpsly = got * PERPSLY_BPS / 10_000;
         uint256 toCreator = got * creatorBps / 10_000;
-        uint256 toTrade = (got - toPerpsly - toCreator) * (10_000 - buybackBps) / 10_000;
+        uint256 toTrade = got - toPerpsly - toCreator;
         creatorPot += toCreator;
         tradePot += toTrade;
         // our own contract, which accepts any plain transfer
@@ -102,7 +104,26 @@ contract FeeVault is Buyback {
         emit Bridged(amount, id);
     }
 
-    /// @notice The creator: withdraw the share kept for them, to any address.
+    /// @notice The bot: set aside the creator's fifth of a profit that came home. The contract cannot tell
+    /// profit from returned margin, so it holds the bot to a fifth of everything that ever came home.
+    function rewardCreator(uint256 amount) external nonReentrant {
+        if (msg.sender != factory.operator() || factory.paused() || factory.silent()) revert NotAllowed();
+        if (amount == 0) revert TooSmall();
+        if (amount > rewardLeft()) revert TooMuch();
+        rewarded += amount;
+        creatorPot += amount;
+        emit CreatorRewarded(amount);
+    }
+
+    /// @notice The most that may be set aside for the creator now.
+    function rewardLeft() public view returns (uint256 left) {
+        uint256 pot = buybackPot();
+        uint256 most = (pot + spent + rewarded - swept) * PROFIT_BPS / 10_000;
+        left = most > rewarded ? most - rewarded : 0;
+        if (left > pot) left = pot;
+    }
+
+    /// @notice The creator: withdraw everything kept for them, to any address.
     function claimCreator(address to) external nonReentrant returns (uint256 amount) {
         if (msg.sender != creator || to == address(0)) revert NotAllowed();
         amount = creatorPot;
@@ -122,13 +143,14 @@ contract FeeVault is Buyback {
         emit StreamReclaimed(creator);
     }
 
-    /// @notice HYPE held for buybacks, profit sent home included.
+    /// @notice HYPE held for buybacks: what came home, less the creator's part.
     function buybackPot() public view override returns (uint256) {
         return address(this).balance - tradePot - creatorPot;
     }
 
     /// @dev Money meant for trading has nobody to trade it, so it buys the token back too.
     function _onSilentBuyback() internal override {
+        swept += tradePot;
         tradePot = 0;
     }
 }

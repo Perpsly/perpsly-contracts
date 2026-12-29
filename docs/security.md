@@ -5,8 +5,8 @@
 | Role | Can | Cannot |
 | --- | --- | --- |
 | Factory owner | Replace the bot, pause, hand over ownership, replace the route three days after announcing it | Withdraw funds from a vault, change a vault's terms |
-| Bot | Trade within the limits below, buy back, move funds between the two vaults | Withdraw funds, pick other markets, sides or leverage |
-| Creator | Withdraw their own share. Take the fee stream back once the bot has been silent for 30 days | Change the share, or touch the token's part |
+| Bot | Trade within the limits below, buy back, credit the creator's part of profit, move funds between the two vaults | Withdraw funds, pick other markets, sides or leverage |
+| Creator | Withdraw their own share of fees and profit. Take the fee stream back once the bot has been silent for 30 days | Change the share, or touch the token's part |
 | Anyone | Deploy, collect, note the pool price, revoke the setup key, use the official bridge if nothing was sent for two days | Open positions |
 | Anyone, after 14 days without the bot | Close positions, swap USDC to HYPE, send funds home | Open positions |
 | Any plain wallet, after 30 days without a beat | Buy back and burn in small portions | Withdraw funds |
@@ -18,7 +18,8 @@ The owner should be a multisig in production.
 | Limit | Value |
 | --- | --- |
 | PERPSLY share | 10% of collected fees, never of profit |
-| Creator share | At most 30%, fixed in the config |
+| Creator share of fees | At most 90%, fixed in the config |
+| Creator share of profit | At most 20% of all money that ever came home, credited by the bot |
 | Markets, side, leverage | Fixed in the config, at most 5x, isolated margin only |
 | Share of each market | Fixed in the config and public. The bot divides new money by it. The contracts do not enforce the division |
 | Order price | Within 1% of the Hyperliquid oracle |
@@ -38,6 +39,8 @@ The owner should be a multisig in production.
 ## Known risks
 
 - **Stolen bot key.** The thief cannot withdraw, but can lose money through bad trades. The worst case is roughly 3% of exposure per day, about 15% of capital at 5x leverage, until the owner replaces the key. This is an accepted risk: tighter limits would also hold back honest trading. The thief could also time buybacks against their own trades and take a good part of a day's buyback budget.
+- **Reported profit.** The contract cannot tell profit from returned margin. A stolen bot key, or a wrong calculation, could credit the creator with up to a fifth of any money that comes home. It can only reach the token's own creator, and never more than a fifth.
+- **High creator share.** A creator may keep up to 90% of fees, which leaves nothing for positions. The share cannot change and the site must show it.
 - **Relay.** Money in an order depends on Relay until it is delivered or refunded. A contract has no documented way to recover a refund that failed. With a stolen bot key, someone could deposit under an order Relay never saw, which gains them nothing but could strand up to 1,000 USDC at a time until the owner pauses.
 - **Route change.** After three days' notice the owner could name a route that keeps the trading fees passing through it. It cannot reach positions, buyback money or the creator's share. Watch `RouteProposed`.
 - **Money during setup.** The contract cannot refuse USDC sent to its account before the setup key is dropped. The bot must send only the activation transfer until then.
@@ -48,13 +51,13 @@ The owner should be a multisig in production.
 - **PERPSLY launch wallet.** If the key or salt of the wallet that is to launch PERPSLY is lost, the burner's HYPE has nothing to buy and stays locked.
 - **Owner.** The owner cannot withdraw, but can freeze buybacks and new positions while the bot keeps beating.
 - **Split fees.** A vault cannot collect from a Montra fee splitter. The site must not connect such tokens.
-- **Off-chain rules.** Reserve handling, take profit and dividing money between markets by their shares are up to the bot. The contracts do not enforce them.
+- **Off-chain rules.** The strategy, which covers the reserve for dips, dip buys and take profit, is not in the config. Reserve handling, take profit and dividing money between markets by their shares are up to the bot. The contracts do not enforce them.
 - **External dependencies.** The system relies on Montra's hook, router and lens, on Relay and the USDC/WHYPE pool, on Elysium's bridge and inbox, and on Hyperliquid's oracle and precompiles.
 - **Leverage.** Positions can be liquidated. Fees put into them can be lost entirely.
 
 ## Out of scope
 
-The first version has no payouts to holders. Profit only buys the token back and burns it.
+The first version has no payouts to holders. Profit buys the token back and burns it, except for the creator's fifth.
 
 ## Verified
 
@@ -62,7 +65,7 @@ The first version has no payouts to holders. Profit only buys the token back and
 | --- | --- |
 | The vault collects Montra fees, for new and existing tokens | Fork tests |
 | Buyback and burn through Montra's router | Fork tests |
-| Fee split, creator payouts and the PERPSLY buyback, including fees that arrive before PERPSLY launches | Fork tests |
+| Fee split, the creator's fifth of profit and its cap, creator payouts and the PERPSLY buyback, including fees that arrive before PERPSLY launches | Fork tests |
 | Silence: creators reclaim streams, anyone buys back, and both stop when the bot returns | Fork tests |
 | Pumping the pool around one public buyback loses money, at four sizes from 1 to 100 HYPE | Fork tests |
 | Order ids equal to those Relay's API returned for four real quotes | Fork tests |

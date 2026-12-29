@@ -15,8 +15,7 @@ struct Market {
 struct Config {
     address creator;
     address token;
-    uint16 creatorBps; // the creator's own share of fees, at most 30%
-    uint16 buybackBps; // of what is left after the creator and PERPSLY, the part kept for buybacks
+    uint16 creatorBps; // the creator's own share of fees, at most 90%. What PERPSLY and they leave is for trading
     Market[] markets;
     bytes32 salt;
 }

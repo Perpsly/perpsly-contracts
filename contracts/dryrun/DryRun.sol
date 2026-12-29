@@ -33,7 +33,6 @@ contract DryRunElysium {
         c.creator = address(this);
         c.token = Montra.TERMS.predictToken(address(this), salt, 0);
         c.creatorBps = 1_500;
-        c.buybackBps = 500;
         c.markets = new Market[](1);
         c.markets[0] = Market(159, true, 5, 100);
         (address feeVault,) = f.addressesOf(c);

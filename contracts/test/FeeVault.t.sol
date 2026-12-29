@@ -58,7 +58,6 @@ contract FeeVaultTest is T {
     function _cfg(address token, uint16 creatorBps) internal view returns (Config memory c) {
         c.creator = creator;
         c.token = token;
-        c.buybackBps = 500;
         c.creatorBps = creatorBps;
         c.markets = new Market[](1);
         c.markets[0] = Market(159, true, 5, 100);
@@ -98,8 +97,8 @@ contract FeeVaultTest is T {
         uint256 got = v.collect();
         near(got, 0.3 ether, 1, "0.6% of 50 HYPE");
         near(address(burner).balance, got / 10, 1, "PERPSLY share");
-        near(v.tradePot(), got * 90 / 100 * 95 / 100, 1, "trade share");
-        near(v.buybackPot(), got * 90 / 100 * 5 / 100, 1, "buyback share");
+        near(v.tradePot(), got * 90 / 100, 1, "everything else trades");
+        eq(v.buybackPot(), 0, "only money from the positions buys back");
         eq(v.collect(), 0, "nothing twice");
     }
 
@@ -316,19 +315,19 @@ contract FeeVaultTest is T {
         uint256 got = v.collect();
         near(address(burner).balance, got * 10 / 100, 1, "PERPSLY 10%");
         near(v.creatorPot(), got * 15 / 100, 1, "creator 15%");
-        near(v.tradePot(), got * 75 / 100 * 95 / 100, 1, "95% of the rest trades");
-        near(v.buybackPot(), got * 75 / 100 * 5 / 100, 1, "5% of the rest buys back");
+        near(v.tradePot(), got * 75 / 100, 1, "the rest trades");
+        eq(v.buybackPot(), 0, "no fee buys back");
         eq(
             address(burner).balance + v.creatorPot() + v.tradePot() + v.buybackPot(),
             got,
             "every wei has exactly one owner"
         );
-        // profit coming home is not charged by anybody
+        // money coming home is not charged when it arrives
         uint256 pot = v.buybackPot();
         uint256 owed = v.creatorPot();
         _fund(address(v), 1 ether);
-        eq(v.buybackPot(), pot + 1 ether, "all profit buys back");
-        eq(v.creatorPot(), owed, "creator takes none of it");
+        eq(v.buybackPot(), pot + 1 ether, "it is for buybacks");
+        eq(v.creatorPot(), owed, "until the bot reports a profit");
 
         vm.prank(stranger);
         vm.expectRevert(Buyback.NotAllowed.selector);
@@ -349,9 +348,81 @@ contract FeeVaultTest is T {
         v.claimCreator(wallet);
     }
 
+    function test_creator_can_keep_all_that_is_left() public {
+        (FeeVault v,) = _launch(9_000);
+        uint256 got = v.collect();
+        eq(v.creatorPot(), got * 9_000 / 10_000, "the creator's nine tenths");
+        eq(address(burner).balance, got / 10, "PERPSLY");
+        require(v.tradePot() <= 1, "nothing but dust trades");
+    }
+
+    function test_creator_earns_a_fifth_of_profit() public {
+        (FeeVault v,) = _launch(0);
+        v.collect();
+        eq(v.rewardLeft(), 0, "fees are not profit");
+        _fund(address(v), 10 ether);
+        eq(v.rewardLeft(), 2 ether, "a fifth of what came home");
+        vm.prank(stranger);
+        vm.expectRevert(Buyback.NotAllowed.selector);
+        v.rewardCreator(1);
+        vm.prank(creator);
+        vm.expectRevert(Buyback.NotAllowed.selector);
+        v.rewardCreator(1);
+        vm.startPrank(bot);
+        vm.expectRevert(Buyback.TooMuch.selector);
+        v.rewardCreator(2 ether + 1);
+        vm.expectRevert(Buyback.TooSmall.selector);
+        v.rewardCreator(0);
+        v.rewardCreator(0.5 ether); // most of it was margin
+        vm.stopPrank();
+        eq(v.creatorPot(), 0.5 ether, "kept for the creator");
+        eq(v.buybackPot(), 9.5 ether, "the rest buys back");
+        eq(v.rewardLeft(), 1.5 ether, "what is left of the fifth");
+
+        // buying back changes nothing about the limit
+        v.mark();
+        vm.warp(v.markAt() + 6 minutes);
+        vm.prank(bot, bot);
+        v.buyback(1 ether);
+        eq(v.spent(), 1 ether, "spent");
+        eq(v.rewardLeft(), 1.5 ether, "still the same fifth");
+        vm.prank(bot);
+        v.rewardCreator(1.5 ether);
+        vm.prank(bot);
+        vm.expectRevert(Buyback.TooMuch.selector);
+        v.rewardCreator(1);
+        vm.prank(creator);
+        eq(v.claimCreator(creator), 2 ether, "paid out");
+        eq(v.rewardLeft(), 0, "a payout does not renew it");
+
+        f.setPaused(true);
+        _fund(address(v), 1 ether);
+        vm.prank(bot);
+        vm.expectRevert(Buyback.NotAllowed.selector);
+        v.rewardCreator(0.1 ether);
+    }
+
+    /// Fees that never traded join the buybacks during silence. They are no profit when the bot returns.
+    function test_swept_fees_are_not_profit() public {
+        (FeeVault v,) = _launch(0);
+        v.collect();
+        _silence();
+        v.mark();
+        vm.warp(v.markAt() + 6 minutes);
+        vm.prank(stranger, stranger);
+        v.buyback(0.1 ether);
+        eq(v.tradePot(), 0, "swept");
+        vm.prank(bot);
+        f.beat();
+        eq(v.rewardLeft(), 0, "no profit");
+        _fund(address(v), 1 ether);
+        eq(v.rewardLeft(), 0.2 ether, "only from what came home");
+    }
+
     function test_buyback_cannot_spend_the_creators_or_trading_money() public {
         (FeeVault v,) = _launch(3_000);
         v.collect();
+        _fund(address(v), 0.5 ether);
         uint256 pot = v.buybackPot();
         v.mark();
         vm.warp(block.timestamp + 6 minutes);
@@ -526,11 +597,10 @@ contract FeeVaultTest is T {
     }
 
     /// Any split: every wei collected has one owner, and nobody gets more than their terms.
-    function testFuzz_split(uint16 creatorBps, uint16 buybackBps, uint96 traded) public {
-        Config memory c = _cfg(address(0), creatorBps % 3_001);
+    function testFuzz_split(uint16 creatorBps, uint96 traded) public {
+        Config memory c = _cfg(address(0), creatorBps % 9_001);
         bytes32 salt = keccak256("fuzz");
         c.token = Montra.TERMS.predictToken(creator, salt, 0);
-        c.buybackBps = buybackBps % 10_001;
         (address at,) = f.addressesOf(c);
         vm.startPrank(creator);
         Montra.launch(salt, at);
@@ -593,12 +663,9 @@ contract FeeVaultTest is T {
 
     function test_config_limits() public {
         address token = address(0x7);
-        Config memory c = _cfg(token, 3_000);
+        Config memory c = _cfg(token, 9_000);
         f.addressesOf(c);
-        c.creatorBps = 3_001;
-        _bad(c);
-        c = _cfg(token, 0);
-        c.buybackBps = 10_001;
+        c.creatorBps = 9_001;
         _bad(c);
         c = _cfg(token, 0);
         c.creator = address(0);

@@ -31,7 +31,6 @@ contract TradeVaultTest is T {
         Config memory c;
         c.creator = address(0xC4EA);
         c.token = address(0x7);
-        c.buybackBps = 500;
         c.markets = new Market[](2);
         c.markets[0] = Market(159, true, 5, 60);
         c.markets[1] = Market(10_002, false, 3, 40);

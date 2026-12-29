@@ -16,7 +16,7 @@ contract PerpslyFactory {
     uint256 public constant HYPEREVM = 999;
     uint256 public constant SILENCE = 30 days;
     uint256 public constant ROUTE_DELAY = 3 days;
-    uint256 public constant MAX_CREATOR_BPS = 3_000;
+    uint256 public constant MAX_CREATOR_BPS = 9_000; // all that PERPSLY's tenth leaves
     uint256 public constant MAX_MARKETS = 10;
     uint8 public constant MAX_LEVERAGE = 5;
     uint32 public constant XYZ_DEX = 1; // the one HIP-3 dex we list
@@ -164,7 +164,7 @@ contract PerpslyFactory {
     function _check(Config calldata cfg) private pure {
         uint256 n = cfg.markets.length;
         if (cfg.creator == address(0) || cfg.token == address(0)) revert BadConfig();
-        if (cfg.creatorBps > MAX_CREATOR_BPS || cfg.buybackBps > 10_000) revert BadConfig();
+        if (cfg.creatorBps > MAX_CREATOR_BPS) revert BadConfig();
         if (n == 0 || n > MAX_MARKETS) revert BadConfig();
         uint256 shares;
         for (uint256 i; i < n; i++) {

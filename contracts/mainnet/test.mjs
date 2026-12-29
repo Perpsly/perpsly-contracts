@@ -250,10 +250,10 @@ const artifact = (file, name) =>
 const SALT = '0x' + '0'.repeat(63) + '1';
 const create2 = init =>
   '0x' + keccak('0xff' + ADDR.create2.slice(2) + SALT.slice(2) + keccak(init).slice(2)).slice(26);
-const CONFIG = '((address,address,uint16,uint16,(uint32,bool,uint8,uint8)[],bytes32))';
+const CONFIG = '((address,address,uint16,(uint32,bool,uint8,uint8)[],bytes32))';
 const configArg = () => {
   const markets = M.map(m => `(${m.perp},${m.long},${m.lev},${m.share})`).join(',');
-  return `(${S.owner},0x0000000000000000000000000000000000000001,0,0,[${markets}],0x${'0'.repeat(64)})`;
+  return `(${S.owner},0x0000000000000000000000000000000000000001,0,[${markets}],0x${'0'.repeat(64)})`;
 };
 async function put(net, init, what) {
   const a = create2(init);

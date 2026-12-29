@@ -2,7 +2,7 @@
 
 ## Vault pair
 
-A `Config` fixes everything a token's vaults are bound to: creator, token, the creator's share, the buyback share, the markets, and a salt. A market has a side, a leverage and a share of new trading money. The shares are whole percents that make 100. `PerpslyFactory` is meant to be deployed with the same init code on Elysium and HyperEVM, so it has the same address on both. Each vault is an EIP-1167 clone whose CREATE2 salt is the hash of its config.
+A `Config` fixes everything a token's vaults are bound to: creator, token, the creator's share, the markets, and a salt. A market has a side, a leverage and a share of new trading money. The shares are whole percents that make 100. `PerpslyFactory` is meant to be deployed with the same init code on Elysium and HyperEVM, so it has the same address on both. Each vault is an EIP-1167 clone whose CREATE2 salt is the hash of its config.
 
 Three properties follow:
 
@@ -19,26 +19,32 @@ How money moves between the contracts:
 ```mermaid
 flowchart LR
   M[Montra creator fees] --> F[FeeVault<br/>Elysium]
-  F -- "Relay, in seconds" --> C[HyperCore account<br/>owned by TradeVault]
+  F -- "the rest, by Relay in seconds" --> C[HyperCore account<br/>owned by TradeVault]
   F -. "official bridge, fallback" .-> T[TradeVault<br/>HyperEVM]
   T <--> C
   T -- inbox --> F
   F --> B[Buyback and burn]
   F -- 10% --> P[PerpslyBurner<br/>buys and burns PERPSLY]
-  F -- 0 to 30% --> K[Token creator]
+  F -- 0 to 90% of fees<br/>20% of profit --> K[Token creator]
 ```
 
 ## Fee split
 
-At a 1% trading fee, Montra credits 0.6% of volume to the `FeeVault`. `collect` divides it:
+At a 3% trading fee, Montra credits 2.6% of volume to the `FeeVault`. `collect` divides it:
 
 | Part | Share | Destination |
 | --- | --- | --- |
 | PERPSLY | 10%, fixed in the code | `PerpslyBurner`, sent at once |
-| Creator | 0 to 30%, fixed at launch | Held until the creator calls `claimCreator` |
-| Token | The rest | Divided by `buybackBps` into buybacks and trading |
+| Creator | 0 to 90%, fixed at launch, 0 by default on the site | Held until the creator calls `claimCreator` |
+| Positions | The rest | Sent to the trading account |
 
-Profit sent home from HyperEVM is not charged. All of it becomes buyback money.
+No part of the fees buys the token back. Buyback money is only what comes home from the positions.
+
+## Profit
+
+Real profit, after losses are made up, is divided too: 20% to the creator, 80% to buy the token back and burn it. Perpsly takes nothing.
+
+Money comes home as plain HYPE, so the `FeeVault` cannot tell profit from returned margin. The bot works out the profit off chain and calls `rewardCreator`. The contract holds the total of these rewards to a fifth of all money that ever came home, and pays them only out of buyback money that is still there. The creator collects them with `claimCreator`.
 
 ## PERPSLY buyback
 
@@ -62,11 +68,12 @@ The next beat ends this state. `TradeVault` keeps its own clock: after 14 days w
 
 1. Montra credits creator fees to the `FeeVault`.
 2. Anyone calls `collect`. The vault claims the fees and splits them as above.
-3. The bot calls `relay` with a quote from Relay. The trading share becomes USDC and arrives on the vault's HyperCore account, usually within seconds.
+3. The bot calls `relay` with a quote from Relay. The positions' share becomes USDC and arrives on the vault's HyperCore account, usually within seconds.
 4. If Relay is not available, the bot calls `bridge` instead. The official bridge carries HYPE to the `TradeVault` in about a day, and the bot moves it on with `toCore` and `convert`.
 5. The bot calls `open` and `close`. The contract checks each order and submits it through CoreWriter.
 6. Funds return with `homeFromCore` and `homeToElysium`, and arrive in the `FeeVault` as buyback money.
-7. The bot calls `buyback`, within a daily budget. The vault buys the token through Montra's router and burns it.
+7. For real profit, the bot credits the creator's fifth with `rewardCreator`.
+8. The bot calls `buyback`, within a daily budget. The vault buys the token through Montra's router and burns it.
 
 ## Relay
 

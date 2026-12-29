@@ -64,6 +64,16 @@ Depositing into Relay under an id supplied by the bot would have let a stolen ke
 
 What remains is listed under known risks in the [security model](security.md).
 
+## Creator's part of profit
+
+`rewardCreator` was added after the first round. It moves money from the buyback pot to the creator, so it was checked for ways to take more than intended:
+
+- The total of all rewards cannot pass a fifth of the money that came home, also across buybacks and repeated calls
+- Trading fees that join the pot during silence do not count as money that came home
+- Only the bot can call it, not while the vault is paused or the bot counts as silent
+
+The contract relies on the bot to tell profit from returned margin. The consequence is listed under known risks in the [security model](security.md).
+
 ## Accepted risks
 
 - **Trading with a stolen key.** About 3% of exposure per day, or 15% of capital at 5x leverage. The team decided to keep this limit.

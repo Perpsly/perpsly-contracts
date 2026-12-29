@@ -67,6 +67,7 @@ abstract contract Buyback {
     uint256 public oldAt;
     uint256 public lastBuyback;
     uint256 public burned;
+    uint256 public spent; // HYPE, over the vault's whole life
     uint256 public spendDay;
     uint256 public spentToday;
 
@@ -98,10 +99,10 @@ abstract contract Buyback {
 
     /// @notice What the bot may still spend today: a quarter of the day's money, or 1 HYPE if that is more.
     function budgetLeft() public view returns (uint256) {
-        uint256 spent = block.timestamp / 1 days == spendDay ? spentToday : 0;
-        uint256 budget = (buybackPot() + spent) * DAY_BPS / 10_000;
+        uint256 today = block.timestamp / 1 days == spendDay ? spentToday : 0;
+        uint256 budget = (buybackPot() + today) * DAY_BPS / 10_000;
         if (budget < DAY_MIN) budget = DAY_MIN;
-        return budget > spent ? budget - spent : 0;
+        return budget > today ? budget - today : 0;
     }
 
     /// @dev Runs before a public buyback, once the bot is gone.
@@ -149,6 +150,7 @@ abstract contract Buyback {
         uint256 fair = uint256(amount) * price / 1e18 * (1e6 - feePips) / 1e6;
         uint256 minOut = fair * (10_000 - MAX_IMPACT_BPS) / 10_000;
         lastBuyback = block.timestamp;
+        spent += amount;
 
         uint256 before = token.balanceOf(address(this));
         router.swapExactIn{value: amount}(
