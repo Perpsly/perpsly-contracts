@@ -2,7 +2,7 @@
 
 ## Vault pair
 
-A `Config` fixes everything a token's vaults are bound to: creator, token, the creator's share, the markets, and a salt. A market has a side, a leverage and a share of new trading money. The shares are whole percents that make 100. `PerpslyFactory` is meant to be deployed with the same init code on Elysium and HyperEVM, so it has the same address on both. Each vault is an EIP-1167 clone whose CREATE2 salt is the hash of its config.
+A `Config` fixes everything a token's vaults are bound to: creator, token, the creator's share, the markets, the strategy, and a salt. A market has a side, a leverage and a share of new trading money. The shares are whole percents that make 100. The strategy says how much new money is kept for dips, how often a dip is bought and in what way, and when how much profit is taken. `PerpslyFactory` is meant to be deployed with the same init code on Elysium and HyperEVM, so it has the same address on both. Each vault is an EIP-1167 clone whose CREATE2 salt is the hash of its config.
 
 Three properties follow:
 
@@ -10,7 +10,7 @@ Three properties follow:
 - Nobody can put a vault with other terms at that address.
 - Each vault computes its counterpart's address on the other chain. No party is trusted to supply it.
 
-Anyone may call `deploy`.
+Anyone may call `deploy`. The factory's `VaultDeployed` event carries the full config, so the bot and anyone else can read a vault's terms from the chain and check them against its address with `addressesOf`.
 
 The factory validates a config the same way on both chains, and `addressesOf` reverts for one that could not be deployed. A token therefore cannot be pointed at an address where no vault can ever exist. `TradeVault` asks HyperCore nothing when it deploys: a market that has become unavailable stops setup, not the return of funds.
 
@@ -91,7 +91,7 @@ Vaults cannot be changed, but Relay may change its order format. The factory's o
 
 ## Account setup
 
-CoreWriter has no action for leverage or isolated margin, so an API key has to set them once.
+CoreWriter has no action for leverage or isolated margin, so an API key has to set them once. It has none for adding margin to a position either: to strengthen one, the bot closes a part and opens the same size again at once, which binds more margin and moves liquidation away.
 
 1. A small first transfer through Relay activates the account. Hyperliquid keeps 1 USDC of it. The bot sends no more until step 5.
 2. `startSetup` registers a throwaway key on the account.

@@ -33,7 +33,7 @@ The bot decides when to trade. The contracts decide which markets, which side, h
 | --- | --- |
 | `contracts/src` | The contracts in scope for review |
 | `contracts/test` | Tests against forks of live Elysium and HyperEVM |
-| `contracts/dryrun` | Simulation of the full path on live nodes with `eth_call` |
+| `contracts/dryrun` | Simulation of the full path on live nodes with `eth_call`, and a launcher for local forks |
 | `contracts/mainnet` | Step by step mainnet test and its local rehearsal |
 | `docs` | Architecture, security model and test guide |
 | `brand` | Logo files |

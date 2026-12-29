@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.24;
 
-import {T} from "./Vm.sol";
+import {T, Vm} from "./Vm.sol";
 import {Montra, IToken} from "../dryrun/Montra.sol";
-import {Config, Market} from "../src/Types.sol";
+import {Config, Market, Strategy} from "../src/Types.sol";
 import {PerpslyFactory} from "../src/PerpslyFactory.sol";
 import {Buyback, ILaunchHook} from "../src/Buyback.sol";
 import {FeeVault} from "../src/FeeVault.sol";
@@ -61,6 +61,7 @@ contract FeeVaultTest is T {
         c.creatorBps = creatorBps;
         c.markets = new Market[](1);
         c.markets[0] = Market(159, true, 5, 100);
+        c.strategy = Strategy(20, 20, 25, 4, 1);
     }
 
     function _launch(uint16 creatorBps) internal returns (FeeVault v, address token) {
@@ -708,6 +709,41 @@ contract FeeVaultTest is T {
         c.markets[1].share = 60;
         (address b,) = f.addressesOf(c);
         require(a != b, "shares are part of the terms");
+    }
+
+    function test_strategy_is_part_of_the_terms() public {
+        Config memory c = _cfg(address(0xBEEF), 0);
+        (address a,) = f.addressesOf(c);
+        c.strategy = Strategy(0, 10, 100, 0, 2);
+        (address b,) = f.addressesOf(c);
+        require(a != b, "another strategy, another vault");
+        Strategy[9] memory bad = [
+            Strategy(51, 20, 25, 4, 1),
+            Strategy(20, 4, 25, 4, 1),
+            Strategy(20, 101, 25, 4, 1),
+            Strategy(20, 20, 4, 4, 1),
+            Strategy(20, 20, 201, 4, 1),
+            Strategy(20, 20, 25, 9, 1),
+            Strategy(20, 20, 25, 4, 3),
+            Strategy(20, 20, 25, 0, 1),
+            Strategy(0, 20, 25, 4, 1)
+        ];
+        for (uint256 i; i < bad.length; i++) {
+            c.strategy = bad[i];
+            _bad(c);
+        }
+    }
+
+    /// The bot, and anyone else, learns a vault's terms from this event and can check them against its address.
+    function test_terms_are_published() public {
+        (, address token) = _launch(1_500);
+        Config memory c = _cfg(token, 0);
+        vm.recordLogs();
+        address vault = f.deploy(c);
+        Vm.Log[] memory l = vm.getRecordedLogs();
+        require(l[l.length - 1].emitter == address(f), "last");
+        (address feeVault,) = f.addressesOf(abi.decode(l[l.length - 1].data, (Config)));
+        require(feeVault == vault, "the published terms lead to the vault");
     }
 
     function _bad(Config memory c) internal {

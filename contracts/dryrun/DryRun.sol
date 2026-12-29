@@ -2,7 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {Montra, IToken} from "./Montra.sol";
-import {Config, Market} from "../src/Types.sol";
+import {Config, Market, Strategy} from "../src/Types.sol";
 import {Core} from "../src/Core.sol";
 import {PerpslyFactory} from "../src/PerpslyFactory.sol";
 import {FeeVault} from "../src/FeeVault.sol";
@@ -34,6 +34,7 @@ contract DryRunElysium {
         c.token = Montra.TERMS.predictToken(address(this), salt, 0);
         c.creatorBps = 1_500;
         c.markets = new Market[](1);
+        c.strategy = Strategy(20, 20, 25, 4, 1);
         c.markets[0] = Market(159, true, 5, 100);
         (address feeVault,) = f.addressesOf(c);
         require(Montra.launch(salt, feeVault) == c.token, "token");
@@ -68,6 +69,7 @@ contract DryRunHyper {
         c.creator = address(this);
         c.token = address(7);
         c.markets = new Market[](3);
+        c.strategy = Strategy(20, 20, 25, 4, 1);
         c.markets[0] = Market(159, true, 5, 50);
         c.markets[1] = Market(10_002, true, 3, 30); // xyz:NVDA
         c.markets[2] = Market(10_052, false, 5, 20); // xyz:SP500

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.24;
 
-import {Config, Market} from "./Types.sol";
+import {Config, Market, Strategy} from "./Types.sol";
 import {Buyback} from "./Buyback.sol";
 import {PerpslyBurner} from "./PerpslyBurner.sol";
 
@@ -19,6 +19,8 @@ contract PerpslyFactory {
     uint256 public constant MAX_CREATOR_BPS = 9_000; // all that PERPSLY's tenth leaves
     uint256 public constant MAX_MARKETS = 10;
     uint8 public constant MAX_LEVERAGE = 5;
+    uint8 public constant MAX_RESERVE = 50;
+    uint8 public constant MAX_DIP_BUYS = 8;
     uint32 public constant XYZ_DEX = 1; // the one HIP-3 dex we list
 
     address public immutable feeVaultImpl; // Elysium
@@ -34,7 +36,7 @@ contract PerpslyFactory {
     address public nextRoute;
     uint256 public nextRouteAt; // zero when no change is waiting
 
-    event VaultDeployed(address indexed vault, address indexed peer, address indexed token, address creator);
+    event VaultDeployed(address indexed vault, address indexed peer, address indexed token, Config terms);
     event OperatorSet(address operator);
     event PausedSet(bool paused);
     event OwnerSet(address owner);
@@ -157,7 +159,7 @@ contract PerpslyFactory {
         }
         require(made == vault, "create2");
         IVault(vault).init(cfg, peer);
-        emit VaultDeployed(vault, peer, cfg.token, cfg.creator);
+        emit VaultDeployed(vault, peer, cfg.token, cfg);
     }
 
     /// @dev The same answer on both chains, so one half can never be deployed without the other.
@@ -178,6 +180,15 @@ contract PerpslyFactory {
             }
         }
         if (shares != 100) revert BadConfig();
+        _checkStrategy(cfg.strategy);
+    }
+
+    function _checkStrategy(Strategy calldata s) private pure {
+        if (s.takeProfitSize < 5 || s.takeProfitSize > 100) revert BadConfig();
+        if (s.takeProfitAt < 5 || s.takeProfitAt > 200) revert BadConfig();
+        if (s.reserve > MAX_RESERVE || s.dipBuys > MAX_DIP_BUYS || s.dipMode > 2) revert BadConfig();
+        // a reserve with nothing to spend it on would never be used, and dip buys need one
+        if ((s.reserve == 0) != (s.dipBuys == 0)) revert BadConfig();
     }
 
     /// @dev EIP-1167 minimal proxy init code.

@@ -2,7 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {T, Vm} from "./Vm.sol";
-import {Config, Market} from "../src/Types.sol";
+import {Config, Market, Strategy} from "../src/Types.sol";
 import {Core} from "../src/Core.sol";
 import {PerpslyFactory} from "../src/PerpslyFactory.sol";
 import {TradeVault} from "../src/TradeVault.sol";
@@ -32,6 +32,7 @@ contract TradeVaultTest is T {
         c.creator = address(0xC4EA);
         c.token = address(0x7);
         c.markets = new Market[](2);
+        c.strategy = Strategy(20, 20, 25, 4, 1);
         c.markets[0] = Market(159, true, 5, 60);
         c.markets[1] = Market(10_002, false, 3, 40);
         v = TradeVault(payable(f.deploy(c)));
@@ -324,6 +325,7 @@ contract TradeVaultTest is T {
         c.creator = address(0xC4EA);
         c.token = address(0x8);
         c.markets = new Market[](1);
+        c.strategy = Strategy(20, 20, 25, 4, 1);
         c.markets[0] = Market(159, true, 5, 100);
         (, address at) = f.addressesOf(c);
         vm.deal(at, 3 ether); // arrived before the vault was deployed

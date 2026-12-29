@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Factory owner | Replace the bot, pause, hand over ownership, replace the route three days after announcing it | Withdraw funds from a vault, change a vault's terms |
 | Bot | Trade within the limits below, buy back, credit the creator's part of profit, move funds between the two vaults | Withdraw funds, pick other markets, sides or leverage |
-| Creator | Withdraw their own share of fees and profit. Take the fee stream back once the bot has been silent for 30 days | Change the share, or touch the token's part |
+| Creator | Withdraw their own share of fees and profit. Take the fee stream back once the bot has been silent for 30 days | Change the share or the strategy, or touch the token's part |
 | Anyone | Deploy, collect, note the pool price, revoke the setup key, use the official bridge if nothing was sent for two days | Open positions |
 | Anyone, after 14 days without the bot | Close positions, swap USDC to HYPE, send funds home | Open positions |
 | Any plain wallet, after 30 days without a beat | Buy back and burn in small portions | Withdraw funds |
@@ -22,6 +22,7 @@ The owner should be a multisig in production.
 | Creator share of profit | At most 20% of all money that ever came home, credited by the bot |
 | Markets, side, leverage | Fixed in the config, at most 5x, isolated margin only |
 | Share of each market | Fixed in the config and public. The bot divides new money by it. The contracts do not enforce the division |
+| Strategy | Fixed in the config and public, with sane bounds. The bot follows it. The contracts do not enforce it |
 | Order price | Within 1% of the Hyperliquid oracle |
 | Daily volume | 3 times the vault's full exposure |
 | Buyback price | Within 5% of the pool price, and 10% of a reading 5 to 60 minutes old |
@@ -51,7 +52,8 @@ The owner should be a multisig in production.
 - **PERPSLY launch wallet.** If the key or salt of the wallet that is to launch PERPSLY is lost, the burner's HYPE has nothing to buy and stays locked.
 - **Owner.** The owner cannot withdraw, but can freeze buybacks and new positions while the bot keeps beating.
 - **Split fees.** A vault cannot collect from a Montra fee splitter. The site must not connect such tokens.
-- **Off-chain rules.** The strategy, which covers the reserve for dips, dip buys and take profit, is not in the config. Reserve handling, take profit and dividing money between markets by their shares are up to the bot. The contracts do not enforce them.
+- **Off-chain rules.** The config fixes the strategy and the share of each market, so anyone can compare them with what the bot does. Following them is up to the bot. The contracts do not enforce them.
+- **Stops need the bot.** CoreWriter places no resting stop orders. The bot sells shortly before the liquidation price, so a stop only works while the bot runs and the exchange accepts its order in time.
 - **External dependencies.** The system relies on Montra's hook, router and lens, on Relay and the USDC/WHYPE pool, on Elysium's bridge and inbox, and on Hyperliquid's oracle and precompiles.
 - **Leverage.** Positions can be liquidated. Fees put into them can be lost entirely.
 
