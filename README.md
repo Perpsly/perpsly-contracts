@@ -1,8 +1,16 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="brand/wordmark-on-dark.svg">
-    <img src="brand/wordmark-on-light.svg" alt="Perpsly" width="320">
-  </picture>
+  <img src="docs/images/header.webp" alt="Perpsly contracts. The bot trades. The vault keeps the funds." width="100%">
+</p>
+
+<p align="center">
+  <a href="../../actions/workflows/contracts.yml"><img src="../../actions/workflows/contracts.yml/badge.svg" alt="Status of the automatic checks"></a>
+</p>
+
+<p align="center">
+  <a href="docs/architecture.md"><b>Architecture</b></a> &nbsp;·&nbsp;
+  <a href="docs/security.md"><b>Security model</b></a> &nbsp;·&nbsp;
+  <a href="docs/internal-review.md"><b>Internal review</b></a> &nbsp;·&nbsp;
+  <a href="docs/mainnet-test.md"><b>Mainnet test</b></a>
 </p>
 
 Perpsly pairs a token on Elysium with perpetual positions on Hyperliquid. The creator fees a token earns on Montra open positions the creator chose at launch. Profit comes home to buy the token back and burn it. A tenth of all fees buys back and burns PERPSLY.
@@ -15,17 +23,7 @@ This repository holds the vault contracts that custody those fees, with their te
 
 Every token gets two vaults with addresses derived from its terms. The token's money can only move between the two vaults or into a buyback. The PERPSLY share leaves when fees are collected, and the creator withdraws their own share.
 
-```mermaid
-flowchart LR
-  M[Montra creator fees] --> F[FeeVault<br/>Elysium]
-  F -- "Relay, in seconds" --> C[HyperCore account<br/>owned by TradeVault]
-  F -. "official bridge, fallback" .-> T[TradeVault<br/>HyperEVM]
-  T <--> C
-  T -- inbox --> F
-  F --> B[Buyback and burn]
-  F -- 10% --> P[PerpslyBurner<br/>buys and burns PERPSLY]
-  F -- 0 to 30% --> K[Token creator]
-```
+<img src="docs/images/vaults.webp" alt="On Elysium the FeeVault receives creator fees from Montra. It pays the creator 0% to 30%, the PERPSLY burner 10%, and buys back and burns the token. The trading share goes to the HyperCore account through Relay in seconds, or to the TradeVault over the bridge as a fallback. The TradeVault owns the account, checks every order and sends profit and returned funds back to the FeeVault." width="100%">
 
 The bot decides when to trade. The contracts decide which markets, which side, how much leverage, how far from the oracle, how much per day, and where the money may go. See [architecture](docs/architecture.md) and [security model](docs/security.md).
 

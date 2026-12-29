@@ -14,6 +14,20 @@ Anyone may call `deploy`.
 
 The factory validates a config the same way on both chains, and `addressesOf` reverts for one that could not be deployed. A token therefore cannot be pointed at an address where no vault can ever exist. `TradeVault` asks HyperCore nothing when it deploys: a market that has become unavailable stops setup, not the return of funds.
 
+How money moves between the contracts:
+
+```mermaid
+flowchart LR
+  M[Montra creator fees] --> F[FeeVault<br/>Elysium]
+  F -- "Relay, in seconds" --> C[HyperCore account<br/>owned by TradeVault]
+  F -. "official bridge, fallback" .-> T[TradeVault<br/>HyperEVM]
+  T <--> C
+  T -- inbox --> F
+  F --> B[Buyback and burn]
+  F -- 10% --> P[PerpslyBurner<br/>buys and burns PERPSLY]
+  F -- 0 to 30% --> K[Token creator]
+```
+
 ## Fee split
 
 At a 1% trading fee, Montra credits 0.6% of volume to the `FeeVault`. `collect` divides it:
