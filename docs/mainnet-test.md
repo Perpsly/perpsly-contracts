@@ -12,12 +12,10 @@ It uses the production `TradeVault`, `RelayRoute` and `PerpslyFactory`. `ReturnV
 
 ## Running it
 
-Build once, then run the same command until the test is complete. It remembers its progress and asks before each step that spends money.
+Run the same command until the test is complete. It builds the contracts before they are deployed, remembers its progress and asks before each step that spends money.
 
 ```sh
 cd contracts
-forge build
-forge build mainnet
 node mainnet/test.mjs
 ```
 

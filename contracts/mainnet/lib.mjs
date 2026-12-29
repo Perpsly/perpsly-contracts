@@ -1,5 +1,6 @@
 // Small helpers without npm packages: Foundry's cast does the ABI work and the signing.
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 export const NET = {
   hyper: process.env.HYPER_RPC || 'https://rpc.hyperliquid.xyz/evm',
@@ -28,6 +29,15 @@ export function cast(...args) {
   // never echo the arguments: they can hold the bot's key
   if (r.status !== 0) throw new Error((r.stderr || r.stdout).trim().slice(0, 500));
   return r.stdout.trim();
+}
+/** Build what is about to be deployed. An old build of one contract does not fit a new build of another. */
+export function build() {
+  const cwd = fileURLToPath(new URL('..', import.meta.url));
+  for (const args of [['build'], ['build', 'mainnet']]) {
+    const r = spawnSync('forge', args, { cwd, encoding: 'utf8', windowsHide: true });
+    if (r.error) throw new Error('Could not run forge (Foundry): ' + r.error.message);
+    if (r.status !== 0) throw new Error((r.stderr || r.stdout).trim().slice(0, 1500));
+  }
 }
 export const keccak = hex => cast('keccak', hex);
 export const calldata = (sig, ...a) => cast('calldata', sig, ...a);

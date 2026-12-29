@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import readline from 'node:readline/promises';
 import {
   NET, ADDR, sleep, cast, keccak, calldata, encode, word, addrOf, rpc, balance, hasCode, view, info, exchange, exitOf,
-  confirmedCount, claimData, relayQuote,
+  confirmedCount, claimData, relayQuote, build,
 } from './lib.mjs';
 
 const REHEARSAL = process.env.REHEARSAL === '1';
@@ -39,7 +39,15 @@ const save = () => {
   fs.mkdirSync(DIR, { recursive: true });
   const t = new URL('state.tmp', DIR);
   fs.writeFileSync(t, JSON.stringify(S, null, 1), { mode: 0o600 });
-  fs.renameSync(t, FILE);
+  // Windows refuses the rename for a moment while a virus scanner reads the file
+  for (let i = 0; ; i++) {
+    try {
+      return fs.renameSync(t, FILE);
+    } catch (e) {
+      if (i === 40 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
 };
 const note = (what, extra = {}) => {
   S.log.push({ at: new Date().toISOString(), what, ...extra });
@@ -568,7 +576,11 @@ try {
   if (command === 'status') await status();
   else if (command === 'return') await returnAll();
   else if (command) say('Unknown command. Use status, return or no command.');
-  else await next();
+  else {
+    // before any money moves, and never between the deployments and their use
+    if (!S.done.deploy) build();
+    await next();
+  }
 } catch (e) {
   say('\n' + (e instanceof Stop ? e.message : 'Error: ' + explain(e.message)));
   if (!(e instanceof Stop)) say('Nothing is lost: "node mainnet/test.mjs status" shows where the funds are.');
