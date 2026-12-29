@@ -13,7 +13,7 @@
   <a href="docs/mainnet-test.md"><b>Mainnet test</b></a>
 </p>
 
-Perpsly pairs a token on Elysium with perpetual positions on Hyperliquid. The creator fees a token earns on Montra open positions the creator chose at launch. Profit comes home: 80% buys the token back and burns it, 20% goes to the creator. A tenth of all fees buys back and burns PERPSLY.
+Perpsly is a leveraged token launchpad. It pairs a token on Elysium with perpetual positions on Hyperliquid. The creator fees a token earns on Montra open positions the creator chose at launch. Profit comes home: 80% buys the token back and burns it, 20% goes to the creator. A tenth of all fees buys back and burns PERPSLY.
 
 This repository holds the vault contracts that custody those fees, with their tests and test tooling.
 
