@@ -7,6 +7,7 @@ struct Market {
     uint32 perp;
     bool long;
     uint8 leverage;
+    uint8 share; // percent of new trading money meant for this market; the bot follows it, all shares make 100
 }
 
 /// @notice Everything a token's vaults are bound to. Both vault addresses are derived from its hash,

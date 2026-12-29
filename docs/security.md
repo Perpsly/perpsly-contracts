@@ -20,6 +20,7 @@ The owner should be a multisig in production.
 | PERPSLY share | 10% of collected fees, never of profit |
 | Creator share | At most 30%, fixed in the config |
 | Markets, side, leverage | Fixed in the config, at most 5x, isolated margin only |
+| Share of each market | Fixed in the config and public. The bot divides new money by it. The contracts do not enforce the division |
 | Order price | Within 1% of the Hyperliquid oracle |
 | Daily volume | 3 times the vault's full exposure |
 | Buyback price | Within 5% of the pool price, and 10% of a reading 5 to 60 minutes old |
@@ -47,7 +48,7 @@ The owner should be a multisig in production.
 - **PERPSLY launch wallet.** If the key or salt of the wallet that is to launch PERPSLY is lost, the burner's HYPE has nothing to buy and stays locked.
 - **Owner.** The owner cannot withdraw, but can freeze buybacks and new positions while the bot keeps beating.
 - **Split fees.** A vault cannot collect from a Montra fee splitter. The site must not connect such tokens.
-- **Off-chain rules.** Reserve handling and take profit are up to the bot. The contracts do not enforce them.
+- **Off-chain rules.** Reserve handling, take profit and dividing money between markets by their shares are up to the bot. The contracts do not enforce them.
 - **External dependencies.** The system relies on Montra's hook, router and lens, on Relay and the USDC/WHYPE pool, on Elysium's bridge and inbox, and on Hyperliquid's oracle and precompiles.
 - **Leverage.** Positions can be liquidated. Fees put into them can be lost entirely.
 

@@ -166,14 +166,18 @@ contract PerpslyFactory {
         if (cfg.creator == address(0) || cfg.token == address(0)) revert BadConfig();
         if (cfg.creatorBps > MAX_CREATOR_BPS || cfg.buybackBps > 10_000) revert BadConfig();
         if (n == 0 || n > MAX_MARKETS) revert BadConfig();
+        uint256 shares;
         for (uint256 i; i < n; i++) {
             Market calldata m = cfg.markets[i];
             if (m.perp >= 10_000 && m.perp / 10_000 != XYZ_DEX) revert BadConfig();
             if (m.leverage == 0 || m.leverage > MAX_LEVERAGE) revert BadConfig();
+            if (m.share == 0) revert BadConfig();
+            shares += m.share;
             for (uint256 j; j < i; j++) {
                 if (cfg.markets[j].perp == m.perp) revert BadConfig();
             }
         }
+        if (shares != 100) revert BadConfig();
     }
 
     /// @dev EIP-1167 minimal proxy init code.

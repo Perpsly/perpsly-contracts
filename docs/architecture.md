@@ -2,7 +2,7 @@
 
 ## Vault pair
 
-A `Config` fixes everything a token's vaults are bound to: creator, token, the creator's share, the buyback share, the markets, and a salt. `PerpslyFactory` is meant to be deployed with the same init code on Elysium and HyperEVM, so it has the same address on both. Each vault is an EIP-1167 clone whose CREATE2 salt is the hash of its config.
+A `Config` fixes everything a token's vaults are bound to: creator, token, the creator's share, the buyback share, the markets, and a salt. A market has a side, a leverage and a share of new trading money. The shares are whole percents that make 100. `PerpslyFactory` is meant to be deployed with the same init code on Elysium and HyperEVM, so it has the same address on both. Each vault is an EIP-1167 clone whose CREATE2 salt is the hash of its config.
 
 Three properties follow:
 

@@ -61,7 +61,7 @@ contract FeeVaultTest is T {
         c.buybackBps = 500;
         c.creatorBps = creatorBps;
         c.markets = new Market[](1);
-        c.markets[0] = Market(159, true, 5);
+        c.markets[0] = Market(159, true, 5, 100);
     }
 
     function _launch(uint16 creatorBps) internal returns (FeeVault v, address token) {
@@ -609,19 +609,38 @@ contract FeeVaultTest is T {
         _bad(c);
         c.markets[0].leverage = 0;
         _bad(c);
-        c.markets[0] = Market(20_000, true, 1); // a dex we do not list
+        c.markets[0] = Market(20_000, true, 1, 100); // a dex we do not list
         _bad(c);
         c.markets = new Market[](2);
-        c.markets[0] = Market(159, true, 1);
-        c.markets[1] = Market(159, false, 1); // both sides of one market
+        c.markets[0] = Market(159, true, 1, 50);
+        c.markets[1] = Market(159, false, 1, 50); // both sides of one market
         _bad(c);
         c.markets = new Market[](0);
         _bad(c);
         c.markets = new Market[](11);
         for (uint32 i; i < 11; i++) {
-            c.markets[i] = Market(i, true, 1);
+            c.markets[i] = Market(i, true, 1, i == 0 ? 10 : 9);
         }
         _bad(c);
+    }
+
+    function test_market_shares_make_a_hundred() public {
+        Config memory c = _cfg(address(0xBEEF), 0);
+        c.markets[0].share = 99;
+        _bad(c);
+        c.markets[0].share = 101;
+        _bad(c);
+        c.markets = new Market[](2);
+        c.markets[0] = Market(159, true, 5, 100);
+        c.markets[1] = Market(10_002, false, 3, 0); // a market that would never get money
+        _bad(c);
+        c.markets[0].share = 60;
+        c.markets[1].share = 40;
+        (address a,) = f.addressesOf(c);
+        c.markets[0].share = 40;
+        c.markets[1].share = 60;
+        (address b,) = f.addressesOf(c);
+        require(a != b, "shares are part of the terms");
     }
 
     function _bad(Config memory c) internal {

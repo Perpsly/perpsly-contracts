@@ -35,7 +35,7 @@ contract DryRunElysium {
         c.creatorBps = 1_500;
         c.buybackBps = 500;
         c.markets = new Market[](1);
-        c.markets[0] = Market(159, true, 5);
+        c.markets[0] = Market(159, true, 5, 100);
         (address feeVault,) = f.addressesOf(c);
         require(Montra.launch(salt, feeVault) == c.token, "token");
         uint256 bought = Montra.trade(c.token, true, msg.value, address(this));
@@ -69,9 +69,9 @@ contract DryRunHyper {
         c.creator = address(this);
         c.token = address(7);
         c.markets = new Market[](3);
-        c.markets[0] = Market(159, true, 5);
-        c.markets[1] = Market(10_002, true, 3); // xyz:NVDA
-        c.markets[2] = Market(10_052, false, 5); // xyz:SP500
+        c.markets[0] = Market(159, true, 5, 50);
+        c.markets[1] = Market(10_002, true, 3, 30); // xyz:NVDA
+        c.markets[2] = Market(10_052, false, 5, 20); // xyz:SP500
         TradeVault v = TradeVault(payable(f.deploy(c)));
         Core.Position memory p = Core.position(address(v), 159);
         // the real precompiles refuse to let an unactivated account through
