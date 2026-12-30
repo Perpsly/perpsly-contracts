@@ -67,6 +67,40 @@ export const balance = async (url, a) => BigInt(await rpc(url, 'eth_getBalance',
 export const hasCode = async (url, a) => (await rpc(url, 'eth_getCode', [a, 'latest'])).length > 2;
 export const view = async (url, to, sig, ...a) => rpc(url, 'eth_call', [{ to, data: calldata(sig, ...a) }, 'latest']);
 
+export async function until(f, sec = 60, every = 2000) {
+  const t = Date.now();
+  for (;;) {
+    const v = await f();
+    if (v) return v;
+    if (Date.now() - t > sec * 1000) return null;
+    await sleep(every);
+  }
+}
+
+const CHAIN = { hyper: 999, ely: 99901 };
+/// Signs first and sends after, so that asking twice can never pay twice. `nonces` remembers what was used,
+/// because a server that lags would hand out the last one again.
+export async function submit(net, { from, to, data, value }, key, nonces) {
+  const url = NET[net];
+  for (let i = 0; ; i++) {
+    const nonce = Math.max(Number(await rpc(url, 'eth_getTransactionCount', [from, 'latest'])), nonces[net] ?? 0);
+    const estimate = BigInt(await rpc(url, 'eth_estimateGas', [{ from, to, data, value }]));
+    const gas = data === '0x' ? estimate * 12n / 10n : estimate * 13n / 10n + 50000n;
+    const price = BigInt(await rpc(url, 'eth_gasPrice', []));
+    const raw = cast('mktx', to, data, '--value', BigInt(value).toString(), '--private-key', key, '--nonce', nonce,
+      '--gas-limit', gas, '--gas-price', price * 2n + price / 10n, '--priority-gas-price', price / 10n, '--chain', CHAIN[net]);
+    const hash = keccak(raw);
+    const error = await rpc(url, 'eth_sendRawTransaction', [raw]).then(() => null, e => e);
+    // an error can also mean that the answer got lost, so the network has the last word
+    const receipt = await until(() => rpc(url, 'eth_getTransactionReceipt', [hash]), error ? 20 : 180, 1000);
+    if (receipt || !error) {
+      if (receipt) nonces[net] = nonce + 1;
+      return receipt;
+    }
+    if (i === 3 || !/nonce too low/i.test(error.message)) throw error;
+  }
+}
+
 export async function info(body) {
   for (let t = 0; ; t++) {
     try {
