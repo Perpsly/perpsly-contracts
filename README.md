@@ -17,7 +17,7 @@ Perpsly is a leveraged token launchpad. It pairs a token on Elysium with perpetu
 
 This repository holds the vault contracts that custody those fees, with their tests and test tooling.
 
-> **Status: prototype.** The contracts have not been deployed or independently audited. The team's own findings are in the [internal review](docs/internal-review.md). Do not use them with real funds.
+> **Status: prototype.** The contracts have passed a small [test with real funds](docs/mainnet-test.md), but they are not deployed for use or independently audited. The team's own findings are in the [internal review](docs/internal-review.md). Do not use them with real funds.
 
 ## How it works
 

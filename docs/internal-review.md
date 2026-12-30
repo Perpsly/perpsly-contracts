@@ -2,7 +2,7 @@
 
 Date: 2026-12-22. Scope: every contract in `contracts/src`. `RelayRoute` and the changes around it were added after the first round and are covered in their own section.
 
-This review was done by the team that wrote the contracts. It is not an independent audit, and it does not replace one: authors tend to miss what they already assumed. No behaviour on the live HyperCore was tested.
+This review was done by the team that wrote the contracts. It is not an independent audit, and it does not replace one: authors tend to miss what they already assumed. At the time of this review, nothing had been tested on the live HyperCore. The [mainnet test](mainnet-test.md) of 2026-12-30 did that later.
 
 ## Method
 
@@ -92,6 +92,5 @@ The contract relies on the bot to tell profit from returned margin. The conseque
 
 ## Before launch
 
-- Run the [mainnet test](mainnet-test.md)
-- Verify that the setup key is dropped on the live exchange
+- Finish the [mainnet test](mainnet-test.md) with the claim from the official bridge
 - Have someone who did not write the code review it, especially `Buyback` and `TradeVault`

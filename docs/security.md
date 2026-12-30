@@ -79,12 +79,17 @@ The first version has no payouts to holders. Profit buys the token back and burn
 
 A local fork cannot run HyperCore's precompiles, so `TradeVault` tests set their answers by hand.
 
+## Answered with real funds
+
+The [mainnet test](mainnet-test.md) of 2026-12-30 confirmed on the live networks:
+
+- Hyperliquid fills orders submitted by the contract, on the main exchange and on `xyz`
+- The throwaway key can set isolated margin and is dropped afterwards
+- Unified account mode works for a contract account
+- Relay fills an order deposited by a contract, within seconds
+
 ## Open questions
 
-These need real funds, and the [mainnet test](mainnet-test.md) is designed to answer them:
-
-- Whether Hyperliquid fills orders submitted by the contract
-- Whether the throwaway key can set isolated margin and is reliably dropped afterwards
-- Whether unified account mode works for a contract account and `xyz` markets
-- Whether Relay fills an order deposited by a contract, and what a new account receives
-- The actual duration and cost of Relay and of the bridge in both directions
+- How long the official bridge from Elysium takes for a vault's own withdrawal, the last step of the test
+- How large orders, liquidations and a busy exchange behave
+- The whole path with a real token on Montra: fees, buyback and the creator's part
