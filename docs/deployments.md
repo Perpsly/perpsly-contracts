@@ -14,6 +14,16 @@ Deployed on 2026-12-30 with `contracts/deploy/deploy.mjs`, through the public CR
 
 The factory appeared in Elysium block 33570728. `RelayRoute` and `TradeVault` have been in place since the [mainnet test](mainnet-test.md), which used the same code.
 
+## PLY
+
+| What | Network | Address |
+| --- | --- | --- |
+| Token | Elysium | `0xB585B3976599175867B2e14aa5A457Cdd1CE592f` |
+| `FeeVault` | Elysium | `0x56A981561073a55e6403eC789578448229380B8f` |
+| `TradeVault` | HyperEVM | `0xdA7dA389F489D4162298aAB7296924AF8a85F7aE` |
+
+Launched on 2026-12-30 at the address fixed in the burner. The vault holds HYPE long at 3x, and the team keeps 30% of its fees.
+
 ## Roles
 
 | Role | Address |
