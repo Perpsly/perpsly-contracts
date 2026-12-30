@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import readline from 'node:readline/promises';
 import {
-  NET, ADDR, sleep, cast, keccak, calldata, encode, word, addrOf, rpc, balance, hasCode, view, info, exchange, exitOf,
+  NET, ADDR, LAG, sleep, cast, keccak, calldata, encode, word, addrOf, rpc, balance, hasCode, view, info, exchange, exitOf,
   confirmedCount, claimData, relayQuote, build,
 } from './lib.mjs';
 
@@ -84,10 +84,28 @@ const explain = m => {
 async function send(net, to, data, value = 0n, what) {
   const url = NET[net];
   const call = { from: S.bot, to, data, value: '0x' + value.toString(16) };
-  await rpc(url, 'eth_call', [call, 'latest']).catch(e =>
-    stop(`${what}: the network would reject this transaction, so it was not sent.\n  ${explain(e.message)}`));
-  const r = JSON.parse(cast(
-    'send', to, data, '--value', value.toString(), '--private-key', S.botKey, '--rpc-url', url, '--json'));
+  // a server that lags may not know the previous transaction yet, so a refusal has to repeat itself
+  for (let i = 0; ; i++) {
+    try {
+      await rpc(url, 'eth_call', [call, 'latest']);
+      break;
+    } catch (e) {
+      if (i === 2) stop(`${what}: the network would reject this transaction, so it was not sent.\n  ${explain(e.message)}`);
+      await sleep(2000);
+    }
+  }
+  let tx;
+  for (let i = 0; !tx; i++) {
+    try {
+      tx = cast('send', '--async', to, data, '--value', value.toString(), '--private-key', S.botKey, '--rpc-url', url);
+    } catch (e) {
+      // these errors come up while cast prepares the transaction, before it sends anything
+      if (i === 5 || !LAG.test(e.message)) throw e;
+      await sleep(2000 * (i + 1));
+    }
+  }
+  const r = await until(() => rpc(url, 'eth_getTransactionReceipt', [tx]), 180, 1000);
+  if (!r) stop(`${what}: sent as ${tx}, but not confirmed after three minutes. Check it before you run the test again.`);
   if (BigInt(r.status) !== 1n) stop(`${what}: transaction ${r.transactionHash} failed`);
   note(what, { net, tx: r.transactionHash, gas: Number(BigInt(r.gasUsed)) });
   say(`  ✓ ${what} (${r.transactionHash})`);

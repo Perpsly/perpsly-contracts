@@ -45,13 +45,16 @@ export const encode = (sig, ...a) => cast('abi-encode', sig, ...a);
 export const word = (hex, i) => BigInt('0x' + hex.slice(2 + i * 64, 66 + i * 64));
 export const addrOf = (hex, i) => '0x' + hex.slice(2 + i * 64 + 24, 66 + i * 64);
 
+/** A public endpoint has many servers behind it. One that lags does not know the latest block yet. */
+export const LAG = /invalid block height|header not found|unknown block|block not found|nonce too low/i;
+
 export async function rpc(url, method, params) {
   for (let t = 0; ; t++) {
     try {
       const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(20000) });
       const j = await r.json();
-      if (j.error) throw Object.assign(new Error(j.error.message + (j.error.data ? ' ' + JSON.stringify(j.error.data).slice(0, 200) : '')), { rpc: r.status !== 429 && !/rate limit|busy|try again/i.test(j.error.message) });
+      if (j.error) throw Object.assign(new Error(j.error.message + (j.error.data ? ' ' + JSON.stringify(j.error.data).slice(0, 200) : '')), { rpc: r.status !== 429 && !/rate limit|busy|try again/i.test(j.error.message) && !LAG.test(j.error.message) });
       return j.result;
     } catch (e) {
       if (e.rpc || t >= 6) throw e;
@@ -64,9 +67,16 @@ export const hasCode = async (url, a) => (await rpc(url, 'eth_getCode', [a, 'lat
 export const view = async (url, to, sig, ...a) => rpc(url, 'eth_call', [{ to, data: calldata(sig, ...a) }, 'latest']);
 
 export async function info(body) {
-  const r = await fetch(NET.api + '/info', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
-  if (!r.ok) throw new Error('Hyperliquid API: ' + r.status + ' ' + (await r.text()).slice(0, 200));
-  return r.json();
+  for (let t = 0; ; t++) {
+    try {
+      const r = await fetch(NET.api + '/info', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
+      if (!r.ok) throw Object.assign(new Error('Hyperliquid API: ' + r.status + ' ' + (await r.text()).slice(0, 200)), { final: r.status < 500 && r.status !== 429 });
+      return await r.json();
+    } catch (e) {
+      if (e.final || t >= 5) throw e;
+      await sleep(1500 * (t + 1));
+    }
+  }
 }
 
 /// A Relay order for exactly `amount` (1e6) of USDC from Elysium to spot USDC on HyperCore.

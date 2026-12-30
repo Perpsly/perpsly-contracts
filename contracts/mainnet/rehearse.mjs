@@ -140,9 +140,25 @@ const server = http.createServer(async (request, response) => {
 });
 server.listen(base + 2, '127.0.0.1');
 
+/// The script reaches the forks through a server that lags now and then, as the public endpoints do.
+let requests = 0;
+const lagging = (port, target) => http.createServer(async (request, response) => {
+  let text = '';
+  for await (const chunk of request) text += chunk;
+  const { id, method } = JSON.parse(text);
+  response.setHeader('content-type', 'application/json');
+  if (method !== 'eth_sendRawTransaction' && ++requests % 9 === 0) {
+    return response.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32603, message: 'invalid block height: 55287268' } }));
+  }
+  const reply = await fetch(target, { method: 'POST', headers: { 'content-type': 'application/json' }, body: text });
+  response.end(await reply.text());
+}).listen(port, '127.0.0.1');
+const proxies = [lagging(base + 3, HYPER), lagging(base + 4, ELYSIUM)];
+
 // The script under test
 const run = (...args) => new Promise(resolve => {
-  const env = { ...process.env, REHEARSAL: '1', REHEARSAL_DIR: dir, REHEARSAL_OWNER: OWNER };
+  const env = { ...process.env, REHEARSAL: '1', REHEARSAL_DIR: dir, REHEARSAL_OWNER: OWNER,
+    HYPER_RPC: `http://127.0.0.1:${base + 3}`, ELY_RPC: `http://127.0.0.1:${base + 4}` };
   if (scenario === 'rescue-open') env.REHEARSAL_STOP = 'close';
   if (scenario === 'rescue-early') env.REHEARSAL_STOP = 'configure';
   const child = spawn(process.execPath, ['mainnet/test.mjs', ...args], { env, windowsHide: true });
@@ -298,6 +314,10 @@ try {
   await relaying;
 } finally {
   console.log(ok ? 'REHEARSAL OK' : 'REHEARSAL FAILED');
+  for (const proxy of proxies) {
+    proxy.close();
+    proxy.closeAllConnections();
+  }
   server.close();
   server.closeAllConnections();
   for (const child of children) child.kill();
