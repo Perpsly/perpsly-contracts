@@ -1,8 +1,8 @@
 # Internal review
 
-Date: 2026-12-22. Scope: every contract in `contracts/src`. `RelayRoute` and the changes around it were added after the first round and are covered in their own section.
+First round: 2026-12-22. Second round: 2026-12-30, before the deployment. Scope: every contract in `contracts/src`. What was added after the first round is covered in its own sections.
 
-This review was done by the team that wrote the contracts. It is not an independent audit, and it does not replace one: authors tend to miss what they already assumed. At the time of this review, nothing had been tested on the live HyperCore. The [mainnet test](mainnet-test.md) of 2026-12-30 did that later.
+This review was done by the team that wrote the contracts. It is not an independent audit, and it does not replace one: authors tend to miss what they already assumed. At the time of the first round, nothing had been tested on the live HyperCore. The [mainnet test](mainnet-test.md) of 2026-12-30 did that later.
 
 ## Method
 
@@ -74,11 +74,17 @@ What remains is listed under known risks in the [security model](security.md).
 
 The contract relies on the bot to tell profit from returned margin. The consequence is listed under known risks in the [security model](security.md).
 
+## Second round
+
+The contracts were read again in full before the deployment, with the split of fees and profit, the fixed strategy and the share of each market that came after the first round. It found no further bug in them.
+
+It did find one in how the bot used them. Anyone can deploy a vault for any address that claims to be a token. The bot would have called that address and paid for whatever its code did. It now serves only vaults whose token is a genuine Montra token that pays its fees to that vault, and it refuses transactions that need unusually much gas.
+
 ## Accepted risks
 
 - **Trading with a stolen key.** About 3% of exposure per day, or 15% of capital at 5x leverage. The team decided to keep this limit.
 - **Day limit and closing.** The bot's closing orders count towards the daily volume. If the limit is used up, the owner has to pause before the bot can close more that day.
-- **Owner.** The owner cannot withdraw, but can freeze buybacks and new positions for as long as the bot keeps beating. The owner should be a multisig.
+- **Owner.** The owner cannot withdraw, but can freeze buybacks and new positions for as long as the bot keeps beating. The owner should be a multisig. For now it is a single wallet.
 - **Setup key.** `finishSetup` asks HyperCore to drop the setup key, but a contract cannot read whether it did. The key could trade outside the limits, though not withdraw. The operator must verify this off chain before funds move, and anyone can repeat the request with `revokeAgent`.
 - **Montra.** Buybacks need Montra's hook, router and lens. If one of them stopped working, buyback money would stay locked.
 
@@ -90,7 +96,7 @@ The contract relies on the bot to tell profit from returned margin. The conseque
 - Vault implementations cannot be initialised, and clones only once.
 - The creator's payout cannot block the collection of fees.
 
-## Before launch
+## Still open
 
 - Finish the [mainnet test](mainnet-test.md) with the claim from the official bridge
 - Have someone who did not write the code review it, especially `Buyback` and `TradeVault`

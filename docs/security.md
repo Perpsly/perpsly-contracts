@@ -11,7 +11,7 @@
 | Anyone, after 14 days without the bot | Close positions, swap USDC to HYPE, send funds home | Open positions |
 | Any plain wallet, after 30 days without a beat | Buy back and burn in small portions | Withdraw funds |
 
-The owner should be a multisig in production.
+The owner is a single wallet for now. It should become a multisig, which the owner can do with a handover in two steps.
 
 ## Limits enforced on chain
 

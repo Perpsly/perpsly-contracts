@@ -10,8 +10,8 @@ Include the affected contract or script, the impact, and the steps or a test tha
 
 In scope: everything in `contracts/src`.
 
-Out of scope: `contracts/test`, `contracts/dryrun` and `contracts/mainnet`, which are never part of a production deployment, and issues in Montra, Elysium or Hyperliquid themselves.
+Out of scope: `contracts/test`, `contracts/dryrun` and `contracts/mainnet`, which are not deployed for use, and issues in Montra, Elysium or Hyperliquid themselves.
 
 ## Status
 
-The contracts are a prototype. They have not been deployed or independently audited. The team's findings are in the [internal review](docs/internal-review.md), known risks and open questions in the [security model](docs/security.md).
+The contracts are [deployed on mainnet](docs/deployments.md). They have not been independently audited. The team's findings are in the [internal review](docs/internal-review.md), known risks and open questions in the [security model](docs/security.md).

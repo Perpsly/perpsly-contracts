@@ -10,14 +10,15 @@
   <a href="docs/architecture.md"><b>Architecture</b></a> &nbsp;·&nbsp;
   <a href="docs/security.md"><b>Security model</b></a> &nbsp;·&nbsp;
   <a href="docs/internal-review.md"><b>Internal review</b></a> &nbsp;·&nbsp;
-  <a href="docs/mainnet-test.md"><b>Mainnet test</b></a>
+  <a href="docs/mainnet-test.md"><b>Mainnet test</b></a> &nbsp;·&nbsp;
+  <a href="docs/deployments.md"><b>Deployments</b></a>
 </p>
 
 Perpsly is a leveraged token launchpad. It pairs a token on Elysium with perpetual positions on Hyperliquid. The creator fees a token earns on Montra open positions the creator chose at launch. Profit comes home: 80% buys the token back and burns it, 20% goes to the creator. A tenth of all fees buys back and burns PERPSLY.
 
 This repository holds the vault contracts that custody those fees, with their tests and test tooling.
 
-> **Status: prototype.** The contracts have passed a small [test with real funds](docs/mainnet-test.md), but they are not deployed for use or independently audited. The team's own findings are in the [internal review](docs/internal-review.md). Do not use them with real funds.
+> **Status: deployed, not independently audited.** The contracts are [on mainnet](docs/deployments.md) and have passed a small [test with real funds](docs/mainnet-test.md). Only the team that wrote them has reviewed them, see the [internal review](docs/internal-review.md). Put in no more than you can afford to lose.
 
 ## How it works
 
@@ -35,7 +36,8 @@ The bot decides when to trade. The contracts decide which markets, which side, h
 | `contracts/test` | Tests against forks of live Elysium and HyperEVM |
 | `contracts/dryrun` | Simulation of the full path on live nodes with `eth_call`, and a launcher for local forks |
 | `contracts/mainnet` | Step by step mainnet test and its local rehearsal |
-| `docs` | Architecture, security model and test guide |
+| `contracts/deploy` | Deployment on both networks, and its local rehearsal |
+| `docs` | Architecture, security model, reviews, test guide and addresses |
 | `brand` | Logo files |
 
 | Contract | Chain | Role |
@@ -69,6 +71,12 @@ node dryrun/run.mjs
 ```
 
 The mainnet test uses real funds. Read [the guide](docs/mainnet-test.md) first.
+
+To rehearse the deployment on local forks:
+
+```sh
+node deploy/rehearse.mjs
+```
 
 ## Security
 
