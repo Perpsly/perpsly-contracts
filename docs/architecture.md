@@ -24,7 +24,7 @@ flowchart LR
   T <--> C
   T -- inbox --> F
   F --> B[Buyback and burn]
-  F -- 10% --> P[PerpslyBurner<br/>buys and burns PERPSLY]
+  F -- 10% --> P[PerpslyBurner<br/>buys and burns PLY]
   F -- 0 to 90% of fees<br/>20% of profit --> K[Token creator]
 ```
 
@@ -34,7 +34,7 @@ At a 3% trading fee, Montra credits 2.6% of volume to the `FeeVault`. `collect` 
 
 | Part | Share | Destination |
 | --- | --- | --- |
-| PERPSLY | 10%, fixed in the code | `PerpslyBurner`, sent at once |
+| PLY | 10%, fixed in the code | `PerpslyBurner`, sent at once |
 | Creator | 0 to 90%, fixed at launch, 0 by default on the site | Held until the creator calls `claimCreator` |
 | Positions | The rest | Sent to the trading account |
 
@@ -46,11 +46,13 @@ Real profit, after losses are made up, is divided too: 20% to the creator, 80% t
 
 Money comes home as plain HYPE, so the `FeeVault` cannot tell profit from returned margin. The bot works out the profit off chain and calls `rewardCreator`. The contract holds the total of these rewards to a fifth of all money that ever came home, and pays them only out of buyback money that is still there. The creator collects them with `claimCreator`.
 
-## PERPSLY buyback
+## PLY buyback
 
-The factory creates `PerpslyBurner` in its own constructor on Elysium. Neither contract has a setter for the other. The burner's HYPE has one way out: buying PERPSLY, which is burned.
+PLY is the token of the launchpad itself. Comments in the contracts call it PERPSLY, its working name when they were deployed.
 
-PERPSLY's address follows from its launching wallet, salt and shape on Montra, so it is known and fixed before the token exists. Money that arrives earlier waits. That wallet and salt must be kept: nobody else can launch at the address.
+The factory creates `PerpslyBurner` in its own constructor on Elysium. Neither contract has a setter for the other. The burner's HYPE has one way out: buying PLY, which is burned.
+
+PLY's address follows from its launching wallet, salt and shape on Montra, so it is known and fixed before the token exists. Money that arrives earlier waits. That wallet and salt must be kept: nobody else can launch at the address.
 
 `FeeVault` and `PerpslyBurner` share their buyback code in `Buyback`.
 

@@ -17,7 +17,7 @@ The owner is a single wallet for now. It should become a multisig, which the own
 
 | Limit | Value |
 | --- | --- |
-| PERPSLY share | 10% of collected fees, never of profit |
+| PLY share | 10% of collected fees, never of profit |
 | Creator share of fees | At most 90%, fixed in the config |
 | Creator share of profit | At most 20% of all money that ever came home, credited by the bot |
 | Markets, side, leverage | Fixed in the config, at most 5x, isolated margin only |
@@ -49,7 +49,7 @@ The owner is a single wallet for now. It should become a multisig, which the own
 - **Price readings.** Anyone may call `mark`, also right after moving the price. A reading limits how far a buyback can be pushed, but does not prove a fair price. The bot is expected to check the price itself.
 - **Public buybacks.** One public buyback is too small to repay the fees of pumping the pool. Holding a pump through several of them could pay in a pool nobody else trades. This only applies after 30 days of silence.
 - **Silence is final for streams.** A bot that fails to beat for 30 days lets every creator leave for good, even if it traded normally. The heartbeat needs its own monitoring.
-- **PERPSLY launch wallet.** If the key or salt of the wallet that is to launch PERPSLY is lost, the burner's HYPE has nothing to buy and stays locked.
+- **PLY launch wallet.** If the key or salt of the wallet that is to launch PLY is lost, the burner's HYPE has nothing to buy and stays locked.
 - **Owner.** The owner cannot withdraw, but can freeze buybacks and new positions while the bot keeps beating.
 - **Split fees.** A vault cannot collect from a Montra fee splitter. The site must not connect such tokens.
 - **Off-chain rules.** The config fixes the strategy and the share of each market, so anyone can compare them with what the bot does. Following them is up to the bot. The contracts do not enforce them.
@@ -67,7 +67,7 @@ The first version has no payouts to holders. Profit buys the token back and burn
 | --- | --- |
 | The vault collects Montra fees, for new and existing tokens | Fork tests |
 | Buyback and burn through Montra's router | Fork tests |
-| Fee split, the creator's fifth of profit and its cap, creator payouts and the PERPSLY buyback, including fees that arrive before PERPSLY launches | Fork tests |
+| Fee split, the creator's fifth of profit and its cap, creator payouts and the PLY buyback, including fees that arrive before PLY launches | Fork tests |
 | Silence: creators reclaim streams, anyone buys back, and both stop when the bot returns | Fork tests |
 | Pumping the pool around one public buyback loses money, at four sizes from 1 to 100 HYPE | Fork tests |
 | Order ids equal to those Relay's API returned for four real quotes | Fork tests |
