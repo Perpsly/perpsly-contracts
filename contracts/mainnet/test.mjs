@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import readline from 'node:readline/promises';
 import {
-  NET, ADDR, LAG, sleep, cast, keccak, calldata, encode, word, addrOf, rpc, balance, hasCode, view, info, exchange, exitOf,
+  NET, ADDR, sleep, cast, keccak, calldata, encode, word, addrOf, rpc, balance, hasCode, view, info, exchange, exitOf,
   confirmedCount, claimData, relayQuote, build,
 } from './lib.mjs';
 
@@ -75,12 +75,36 @@ const ERRORS = [
   'NotAllowed()', 'WrongStage()', 'NotActivated()', 'NotIsolated(uint32)', 'BadMarket()', 'BadPrice()', 'DayLimit()',
   'AlreadyDeployed()', 'BadOrder()', 'NotPool()', 'TooEarly()', 'TooSmall()',
 ];
+const CHAIN = { hyper: 999, ely: 99901 };
 let selectors;
 const explain = m => {
   const s = m.match(/0x[0-9a-f]{8}/i)?.[0];
   if (s) selectors ??= Object.fromEntries(ERRORS.map(e => [cast('sig', e), e]));
   return s && selectors[s] ? `${m} = ${selectors[s]}` : m;
 };
+/// Signs first and sends after, so that asking twice can never pay twice.
+async function submit(net, { from, to, data, value }) {
+  const url = NET[net];
+  S.nonces ??= {};
+  for (let i = 0; ; i++) {
+    // a server that lags would hand out a nonce that is already used
+    const nonce = Math.max(Number(await rpc(url, 'eth_getTransactionCount', [from, 'latest'])), S.nonces[net] ?? 0);
+    const estimate = BigInt(await rpc(url, 'eth_estimateGas', [{ from, to, data, value }]));
+    const gas = data === '0x' ? estimate * 12n / 10n : estimate * 13n / 10n + 50000n;
+    const price = BigInt(await rpc(url, 'eth_gasPrice', []));
+    const raw = cast('mktx', to, data, '--value', BigInt(value).toString(), '--private-key', S.botKey, '--nonce', nonce,
+      '--gas-limit', gas, '--gas-price', price * 2n + price / 10n, '--priority-gas-price', price / 10n, '--chain', CHAIN[net]);
+    const hash = keccak(raw);
+    const error = await rpc(url, 'eth_sendRawTransaction', [raw]).then(() => null, e => e);
+    // an error can also mean that the answer got lost, so the network has the last word
+    const receipt = await until(() => rpc(url, 'eth_getTransactionReceipt', [hash]), error ? 20 : 180, 1000);
+    if (receipt || !error) {
+      if (receipt) S.nonces[net] = nonce + 1;
+      return receipt;
+    }
+    if (i === 3 || !/nonce too low/i.test(error.message)) throw error;
+  }
+}
 async function send(net, to, data, value = 0n, what) {
   const url = NET[net];
   const call = { from: S.bot, to, data, value: '0x' + value.toString(16) };
@@ -94,18 +118,7 @@ async function send(net, to, data, value = 0n, what) {
       await sleep(2000);
     }
   }
-  let tx;
-  for (let i = 0; !tx; i++) {
-    try {
-      tx = cast('send', '--async', to, data, '--value', value.toString(), '--private-key', S.botKey, '--rpc-url', url);
-    } catch (e) {
-      // these errors come up while cast prepares the transaction, before it sends anything
-      if (i === 5 || !LAG.test(e.message)) throw e;
-      await sleep(2000 * (i + 1));
-    }
-  }
-  const r = await until(() => rpc(url, 'eth_getTransactionReceipt', [tx]), 180, 1000);
-  if (!r) stop(`${what}: sent as ${tx}, but not confirmed after three minutes. Check it before you run the test again.`);
+  const r = await submit(net, call) ?? stop(`${what}: sent, but not confirmed after three minutes. Check the bot's address before you run the test again.`);
   if (BigInt(r.status) !== 1n) stop(`${what}: transaction ${r.transactionHash} failed`);
   note(what, { net, tx: r.transactionHash, gas: Number(BigInt(r.gasUsed)) });
   say(`  ✓ ${what} (${r.transactionHash})`);

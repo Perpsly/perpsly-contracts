@@ -45,19 +45,20 @@ export const encode = (sig, ...a) => cast('abi-encode', sig, ...a);
 export const word = (hex, i) => BigInt('0x' + hex.slice(2 + i * 64, 66 + i * 64));
 export const addrOf = (hex, i) => '0x' + hex.slice(2 + i * 64 + 24, 66 + i * 64);
 
-/** A public endpoint has many servers behind it. One that lags does not know the latest block yet. */
-export const LAG = /invalid block height|header not found|unknown block|block not found|nonce too low/i;
+/// Answers that will not change by asking again. Everything else may come from a server that lags.
+const FINAL = /revert|insufficient funds|nonce too low|already (known|imported)|not (found|supported|available).*method|method.*not (found|supported|available)/i;
 
+/** A public endpoint has many servers behind it, and some of them do not know the latest block yet. */
 export async function rpc(url, method, params) {
   for (let t = 0; ; t++) {
     try {
       const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), signal: AbortSignal.timeout(20000) });
       const j = await r.json();
-      if (j.error) throw Object.assign(new Error(j.error.message + (j.error.data ? ' ' + JSON.stringify(j.error.data).slice(0, 200) : '')), { rpc: r.status !== 429 && !/rate limit|busy|try again/i.test(j.error.message) && !LAG.test(j.error.message) });
+      if (j.error) throw Object.assign(new Error(j.error.message + (j.error.data ? ' ' + JSON.stringify(j.error.data).slice(0, 200) : '')), { final: j.error.code === 3 || FINAL.test(j.error.message) });
       return j.result;
     } catch (e) {
-      if (e.rpc || t >= 6) throw e;
+      if (e.final || t >= 6) throw e;
       await sleep(/rate limit|busy/i.test(e.message) ? 5000 : 1500 * (t + 1));
     }
   }

@@ -147,11 +147,21 @@ const lagging = (port, target) => http.createServer(async (request, response) =>
   for await (const chunk of request) text += chunk;
   const { id, method } = JSON.parse(text);
   response.setHeader('content-type', 'application/json');
-  if (method !== 'eth_sendRawTransaction' && ++requests % 9 === 0) {
-    return response.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32603, message: 'invalid block height: 55287268' } }));
+  const fail = (code, message) => response.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } }));
+  const forward = async () => (await fetch(target,
+    { method: 'POST', headers: { 'content-type': 'application/json' }, body: text })).text();
+  requests++;
+  if (method === 'eth_sendRawTransaction' && requests % 3 === 0) {
+    await forward(); // the transaction arrives, the answer does not
+    return response.end('bad gateway');
   }
-  const reply = await fetch(target, { method: 'POST', headers: { 'content-type': 'application/json' }, body: text });
-  response.end(await reply.text());
+  if (requests % 9 === 0) return fail(-32603, 'invalid block height: 55287268');
+  if (requests % 13 === 0) return fail(-32602, 'invalid block range');
+  if (method === 'eth_getTransactionCount' && requests % 4 === 0) {
+    const reply = JSON.parse(await forward());
+    return response.end(JSON.stringify({ ...reply, result: hex(Math.max(0, Number(reply.result) - 1)) }));
+  }
+  response.end(await forward());
 }).listen(port, '127.0.0.1');
 const proxies = [lagging(base + 3, HYPER), lagging(base + 4, ELYSIUM)];
 
